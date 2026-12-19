@@ -41,15 +41,15 @@ local Library = {
 
     HudRegistry = {};
 
-    FontColor = Color3.fromRGB(232, 234, 240);
-    MainColor = Color3.fromRGB(27, 28, 34);
-    BackgroundColor = Color3.fromRGB(18, 19, 24);
-    AccentColor = Color3.fromRGB(124, 92, 255);
-    OutlineColor = Color3.fromRGB(46, 48, 58);
-    RiskColor = Color3.fromRGB(255, 84, 100),
+    FontColor = Color3.fromRGB(255, 255, 255);
+    MainColor = Color3.fromRGB(28, 28, 28);
+    BackgroundColor = Color3.fromRGB(20, 20, 20);
+    AccentColor = Color3.fromRGB(0, 85, 255);
+    OutlineColor = Color3.fromRGB(50, 50, 50);
+    RiskColor = Color3.fromRGB(255, 50, 50),
 
-    Black = Color3.fromRGB(8, 8, 11);
-    Font = Enum.Font.GothamMedium,
+    Black = Color3.new(0, 0, 0);
+    Font = Enum.Font.Code,
 
     OpenedFrames = {};
     DependencyBoxes = {};
@@ -159,8 +159,7 @@ function Library:ApplyTextStroke(Inst)
     Library:Create('UIStroke', {
         Color = Color3.new(0, 0, 0);
         Thickness = 1;
-        Transparency = 0.8;
-        LineJoinMode = Enum.LineJoinMode.Round;
+        LineJoinMode = Enum.LineJoinMode.Miter;
         Parent = Inst;
     });
 end;
@@ -3061,7 +3060,7 @@ function Library:CreateFloatingWindow(Config)
     end));
 
     local Outer = Library:Create('Frame', {
-        BackgroundColor3 = Library.Black;
+        BackgroundColor3 = Color3.new(0, 0, 0);
         BorderSizePixel = 0;
         Position = Config.Position;
         Size = Config.Size;
@@ -3069,35 +3068,23 @@ function Library:CreateFloatingWindow(Config)
         Parent = Gui;
     });
 
-    Library:AddToRegistry(Outer, { BackgroundColor3 = 'Black'; });
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 8); Parent = Outer; });
-
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
-        BorderSizePixel = 0;
+        BorderColor3 = Library.AccentColor;
+        BorderMode = Enum.BorderMode.Inset;
         Position = UDim2.new(0, 1, 0, 1);
         Size = UDim2.new(1, -2, 1, -2);
         ZIndex = 1;
         Parent = Outer;
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 7); Parent = Inner; });
-    Library:AddToRegistry(Inner, { BackgroundColor3 = 'MainColor'; });
-
-    local TitleAccent = Library:Create('Frame', {
-        BackgroundColor3 = Library.AccentColor;
-        BorderSizePixel = 0;
-        Position = UDim2.new(0, 7, 0, 7);
-        Size = UDim2.new(0, 3, 0, 12);
-        ZIndex = 2;
-        Parent = Inner;
+    Library:AddToRegistry(Inner, {
+        BackgroundColor3 = 'MainColor';
+        BorderColor3 = 'AccentColor';
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(1, 0); Parent = TitleAccent; });
-    Library:AddToRegistry(TitleAccent, { BackgroundColor3 = 'AccentColor'; });
-
     local TitleLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 16, 0, 0);
+        Position = UDim2.new(0, 7, 0, 0);
         Size = UDim2.new(1, -44, 0, 25);
         Text = Config.Title;
         TextXAlignment = Enum.TextXAlignment.Left;
@@ -3121,26 +3108,32 @@ function Library:CreateFloatingWindow(Config)
         { TextColor3 = 'FontColor' }
     );
 
-    local Body = Library:Create('Frame', {
+    -- Same two-layer frame as the main window's section (outline border, black inset border).
+    local BodyOuter = Library:Create('Frame', {
         BackgroundColor3 = Library.BackgroundColor;
-        BorderSizePixel = 0;
-        ClipsDescendants = true;
-        Position = UDim2.new(0, 8, 0, 28);
-        Size = UDim2.new(1, -16, 1, -36);
-        ZIndex = 2;
+        BorderColor3 = Library.OutlineColor;
+        Position = UDim2.new(0, 8, 0, 25);
+        Size = UDim2.new(1, -16, 1, -33);
+        ZIndex = 1;
         Parent = Inner;
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 5); Parent = Body; });
-    Library:AddToRegistry(Body, { BackgroundColor3 = 'BackgroundColor'; });
-
-    local BodyStroke = Library:Create('UIStroke', {
-        Color = Library.OutlineColor;
-        Thickness = 1;
-        Parent = Body;
+    Library:AddToRegistry(BodyOuter, {
+        BackgroundColor3 = 'BackgroundColor';
+        BorderColor3 = 'OutlineColor';
     });
 
-    Library:AddToRegistry(BodyStroke, { Color = 'OutlineColor'; });
+    local Body = Library:Create('Frame', {
+        BackgroundColor3 = Library.BackgroundColor;
+        BorderColor3 = Color3.new(0, 0, 0);
+        BorderMode = Enum.BorderMode.Inset;
+        ClipsDescendants = true;
+        Size = UDim2.new(1, 0, 1, 0);
+        ZIndex = 1;
+        Parent = BodyOuter;
+    });
+
+    Library:AddToRegistry(Body, { BackgroundColor3 = 'BackgroundColor'; });
 
     Library:MakeDraggable(Outer, 25);
 
@@ -3261,10 +3254,8 @@ function Library:CreateFloatingWindow(Config)
             CanvasSize = UDim2.new(0, 0, 0, 0);
             Position = UDim2.new(0, 6, 0, 6);
             Size = UDim2.new(1, -12, 1, -12);
-            ScrollBarThickness = 2;
+            ScrollBarThickness = 0;
             ScrollBarImageColor3 = Library.AccentColor;
-            TopImage = 'rbxasset://textures/ui/Scroll/scroll-middle.png';
-            BottomImage = 'rbxasset://textures/ui/Scroll/scroll-middle.png';
             ZIndex = 2;
             Parent = Body;
         });
@@ -3412,7 +3403,7 @@ function Library:CreateWindow(...)
 
     local Outer = Library:Create('Frame', {
         AnchorPoint = Config.AnchorPoint,
-        BackgroundColor3 = Library.Black;
+        BackgroundColor3 = Color3.new(0, 0, 0);
         BorderSizePixel = 0;
         Position = Config.Position,
         Size = Config.Size,
@@ -3421,40 +3412,25 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
-    Library:AddToRegistry(Outer, { BackgroundColor3 = 'Black'; });
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 8); Parent = Outer; });
-
     Library:MakeDraggable(Outer, 25);
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
-        BorderSizePixel = 0;
+        BorderColor3 = Library.AccentColor;
+        BorderMode = Enum.BorderMode.Inset;
         Position = UDim2.new(0, 1, 0, 1);
         Size = UDim2.new(1, -2, 1, -2);
         ZIndex = 1;
         Parent = Outer;
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 7); Parent = Inner; });
-
     Library:AddToRegistry(Inner, {
         BackgroundColor3 = 'MainColor';
+        BorderColor3 = 'AccentColor';
     });
-
-    local TitleAccent = Library:Create('Frame', {
-        BackgroundColor3 = Library.AccentColor;
-        BorderSizePixel = 0;
-        Position = UDim2.new(0, 7, 0, 7);
-        Size = UDim2.new(0, 3, 0, 12);
-        ZIndex = 2;
-        Parent = Inner;
-    });
-
-    Library:Create('UICorner', { CornerRadius = UDim.new(1, 0); Parent = TitleAccent; });
-    Library:AddToRegistry(TitleAccent, { BackgroundColor3 = 'AccentColor'; });
 
     local WindowLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 16, 0, 0);
+        Position = UDim2.new(0, 7, 0, 0);
         Size = UDim2.new(0, 0, 0, 25);
         Text = Config.Title or '';
         TextXAlignment = Enum.TextXAlignment.Left;
