@@ -1,8 +1,8 @@
 -- Shell.lua
--- Taskbar plus four floating windows (ESP preview, config, console, player list) for the restyled LinoriaLib.
--- Needs the patched Library.lua (CreateFloatingWindow, MenuListeners, HudGui).
+-- Taskbar plus four floating windows (ESP preview, config, console, player list) in the original LinoriaLib style.
+-- Needs the patched LibraryNew.lua (CreateFloatingWindow, MenuListeners, HudGui).
 --
--- local Shell = loadstring(readfile('Shell.lua'))().Create(Library, {
+-- local Shell = loadstring(game:HttpGet(Url .. 'Shell.lua'))().Create(Library, {
 --     SaveManager = SaveManager,   -- optional
 --     ThemeManager = ThemeManager, -- optional
 -- })
@@ -77,40 +77,50 @@ function Module.Create(Library, Config)
 
     local function MakeButton(Parent, Text, Size, Position, Callback)
         local Outer = Library:Create('Frame', {
-            BackgroundColor3 = Library.Black;
-            BorderSizePixel = 0;
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Color3.new(0, 0, 0);
             Position = Position;
             Size = Size;
             ZIndex = 5;
             Parent = Parent;
         });
 
-        Library:AddToRegistry(Outer, { BackgroundColor3 = 'Black'; });
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = Outer; });
-
         local Inner = Library:Create('Frame', {
             BackgroundColor3 = Library.MainColor;
-            BorderSizePixel = 0;
-            Position = UDim2.new(0, 1, 0, 1);
-            Size = UDim2.new(1, -2, 1, -2);
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.new(1, 0, 1, 0);
             ZIndex = 6;
             Parent = Outer;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 3); Parent = Inner; });
-        Library:AddToRegistry(Inner, { BackgroundColor3 = 'MainColor'; });
-
         local Label = Library:CreateLabel({
             Size = UDim2.new(1, 0, 1, 0);
-            TextSize = 13;
+            TextSize = 14;
             Text = Text;
-            ZIndex = 7;
+            ZIndex = 6;
             Parent = Inner;
         });
 
+        Library:Create('UIGradient', {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(212, 212, 212))
+            });
+            Rotation = 90;
+            Parent = Inner;
+        });
+
+        Library:AddToRegistry(Outer, { BorderColor3 = 'Black'; });
+
+        Library:AddToRegistry(Inner, {
+            BackgroundColor3 = 'MainColor';
+            BorderColor3 = 'OutlineColor';
+        });
+
         Library:OnHighlight(Outer, Outer,
-            { BackgroundColor3 = 'AccentColor' },
-            { BackgroundColor3 = 'Black' }
+            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'Black' }
         );
 
         Outer.InputBegan:Connect(function(Input)
@@ -124,50 +134,62 @@ function Module.Create(Library, Config)
 
     local function MakeTextBox(Parent, Placeholder, Size, Position)
         local Outer = Library:Create('Frame', {
-            BackgroundColor3 = Library.Black;
-            BorderSizePixel = 0;
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Color3.new(0, 0, 0);
             Position = Position;
             Size = Size;
             ZIndex = 5;
             Parent = Parent;
         });
 
-        Library:AddToRegistry(Outer, { BackgroundColor3 = 'Black'; });
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = Outer; });
-
         local Inner = Library:Create('Frame', {
             BackgroundColor3 = Library.MainColor;
-            BorderSizePixel = 0;
-            Position = UDim2.new(0, 1, 0, 1);
-            Size = UDim2.new(1, -2, 1, -2);
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.new(1, 0, 1, 0);
             ZIndex = 6;
             Parent = Outer;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 3); Parent = Inner; });
-        Library:AddToRegistry(Inner, { BackgroundColor3 = 'MainColor'; });
+        Library:Create('UIGradient', {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(212, 212, 212))
+            });
+            Rotation = 90;
+            Parent = Inner;
+        });
 
         local Box = Library:Create('TextBox', {
             BackgroundTransparency = 1;
             ClearTextOnFocus = false;
             Font = Library.Font;
-            PlaceholderColor3 = DimText;
+            PlaceholderColor3 = Color3.fromRGB(190, 190, 190);
             PlaceholderText = Placeholder;
-            Position = UDim2.new(0, 6, 0, 0);
-            Size = UDim2.new(1, -12, 1, 0);
+            Position = UDim2.fromOffset(5, 0);
+            Size = UDim2.new(1, -10, 1, 0);
             Text = '';
             TextColor3 = Library.FontColor;
-            TextSize = 13;
+            TextSize = 14;
             TextXAlignment = Enum.TextXAlignment.Left;
             ZIndex = 7;
             Parent = Inner;
         });
 
+        Library:ApplyTextStroke(Box);
+
+        Library:AddToRegistry(Outer, { BorderColor3 = 'Black'; });
+
+        Library:AddToRegistry(Inner, {
+            BackgroundColor3 = 'MainColor';
+            BorderColor3 = 'OutlineColor';
+        });
+
         Library:AddToRegistry(Box, { TextColor3 = 'FontColor'; });
 
         Library:OnHighlight(Outer, Outer,
-            { BackgroundColor3 = 'AccentColor' },
-            { BackgroundColor3 = 'Black' }
+            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'Black' }
         );
 
         return Box, Outer;
@@ -444,11 +466,28 @@ function Module.Create(Library, Config)
             end;
         end;
 
-        local BaseGrey = Color3.fromRGB(78, 82, 98);
+        -- Pure math, no game state, so it can be checked outside the game.
+        -- Pinhole projection into a viewport of ViewSize pixels. FieldOfView is the vertical FOV in degrees,
+        -- the camera looks down its own -Z axis. Returns nil for points behind the camera.
+        local function ProjectPoint(CameraCFrame, FieldOfView, ViewSize, Point)
+            local Rel = CameraCFrame:PointToObjectSpace(Point);
+            local Depth = -Rel.Z;
+
+            if Depth <= 0.001 then
+                return nil;
+            end;
+
+            local TanHalf = math.tan(math.rad(FieldOfView) / 2);
+            local NX = Rel.X / (Depth * TanHalf * (ViewSize.X / ViewSize.Y));
+            local NY = Rel.Y / (Depth * TanHalf);
+
+            return Vector2.new((NX + 1) / 2 * ViewSize.X, (1 - NY) / 2 * ViewSize.Y);
+        end;
 
         local Stage = Library:Create('Frame', {
-            BackgroundColor3 = Library.Black;
-            BorderSizePixel = 0;
+            BackgroundColor3 = Library.BackgroundColor;
+            BorderColor3 = Color3.new(0, 0, 0);
+            BorderMode = Enum.BorderMode.Inset;
             ClipsDescendants = true;
             Position = UDim2.new(0, 6, 0, 6);
             Size = UDim2.new(1, -12, 1, -12);
@@ -456,38 +495,23 @@ function Module.Create(Library, Config)
             Parent = Window.Body;
         });
 
-        Library:AddToRegistry(Stage, { BackgroundColor3 = 'Black'; });
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = Stage; });
+        Library:AddToRegistry(Stage, { BackgroundColor3 = 'BackgroundColor'; });
 
-        local Fig = Library:Create('Frame', {
+        local Viewport = Library:Create('ViewportFrame', {
             BackgroundTransparency = 1;
-            Size = UDim2.fromOffset(70, 150);
-            ZIndex = 5;
+            Size = UDim2.fromScale(1, 1);
+            ZIndex = 4;
             Parent = Stage;
         });
 
-        local Parts = {};
+        Viewport.Ambient = Color3.fromRGB(170, 170, 170);
+        Viewport.LightColor = Color3.new(1, 1, 1);
+        Viewport.LightDirection = Vector3.new(0.3, -0.5, 1);
 
-        local function AddPart(X, Y, W, H, Radius)
-            local Part = Library:Create('Frame', {
-                BackgroundColor3 = BaseGrey;
-                BorderSizePixel = 0;
-                Position = UDim2.fromOffset(X, Y);
-                Size = UDim2.fromOffset(W, H);
-                ZIndex = 5;
-                Parent = Fig;
-            });
-
-            Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius); Parent = Part; });
-            table.insert(Parts, Part);
-        end;
-
-        AddPart(24, 0, 22, 22, 11);   -- head
-        AddPart(18, 26, 34, 54, 5);   -- torso
-        AddPart(3, 26, 12, 50, 6);    -- left arm
-        AddPart(55, 26, 12, 50, 6);   -- right arm
-        AddPart(19, 84, 15, 64, 5);   -- left leg
-        AddPart(36, 84, 15, 64, 5);   -- right leg
+        local ViewCamera = Instance.new('Camera');
+        ViewCamera.FieldOfView = 35;
+        ViewCamera.Parent = Viewport;
+        Viewport.CurrentCamera = ViewCamera;
 
         local function AddLine()
             return Library:Create('Frame', {
@@ -501,7 +525,7 @@ function Module.Create(Library, Config)
 
         local SkeletonLines = {};
 
-        for Idx = 1, 7 do
+        for Idx = 1, 16 do
             SkeletonLines[Idx] = AddLine();
         end;
 
@@ -560,7 +584,7 @@ function Module.Create(Library, Config)
                 BackgroundTransparency = 1;
                 Font = Library.Font;
                 Text = Text;
-                TextSize = 13;
+                TextSize = 14;
                 TextStrokeTransparency = 1;
                 Visible = false;
                 ZIndex = 8;
@@ -589,6 +613,29 @@ function Module.Create(Library, Config)
             Parent = Stage;
         });
 
+        local StatusLabel = Library:Create('TextLabel', {
+            BackgroundTransparency = 1;
+            Font = Library.Font;
+            Position = UDim2.new(0, 10, 0.5, -20);
+            Size = UDim2.new(1, -20, 0, 40);
+            Text = 'Loading avatar...';
+            TextColor3 = DimText;
+            TextSize = 13;
+            TextWrapped = true;
+            ZIndex = 8;
+            Parent = Stage;
+        });
+
+        -- Catches the mouse for click-and-hold rotation. Sits above every overlay.
+        local Hit = Library:Create('TextButton', {
+            AutoButtonColor = false;
+            BackgroundTransparency = 1;
+            Size = UDim2.fromScale(1, 1);
+            Text = '';
+            ZIndex = 9;
+            Parent = Stage;
+        });
+
         local function SetLine(Line, A, B, Color, Thickness)
             local Delta = B - A;
 
@@ -598,6 +645,257 @@ function Module.Create(Library, Config)
             Line.BackgroundColor3 = Color;
             Line.Visible = true;
         end;
+
+        -- < Avatar >
+        -- The model is a clone of your own character (falls back to Players:CreateHumanoidModelFromUserId).
+        -- Its root sits at the origin and the camera orbits nothing: the model itself turns around the Y axis.
+        local AutoSpeed = math.rad(40);       -- radians per second while not holding the mouse
+        local DragSensitivity = 0.012;        -- radians per pixel of horizontal mouse movement, untuned
+        local BoxAspect = 0.6;                -- preview box width / height, preview geometry only
+        local ReloadDelay = 3;                -- seconds between failed avatar loads
+
+        local R15Pairs = {
+            { 'Head', 'UpperTorso' }, { 'UpperTorso', 'LowerTorso' },
+            { 'UpperTorso', 'LeftUpperArm' }, { 'LeftUpperArm', 'LeftLowerArm' }, { 'LeftLowerArm', 'LeftHand' },
+            { 'UpperTorso', 'RightUpperArm' }, { 'RightUpperArm', 'RightLowerArm' }, { 'RightLowerArm', 'RightHand' },
+            { 'LowerTorso', 'LeftUpperLeg' }, { 'LeftUpperLeg', 'LeftLowerLeg' }, { 'LeftLowerLeg', 'LeftFoot' },
+            { 'LowerTorso', 'RightUpperLeg' }, { 'RightUpperLeg', 'RightLowerLeg' }, { 'RightLowerLeg', 'RightFoot' },
+        };
+
+        local R6Pairs = {
+            { 'Head', 'Torso' }, { 'Torso', 'Left Arm' }, { 'Torso', 'Right Arm' },
+            { 'Torso', 'Left Leg' }, { 'Torso', 'Right Leg' },
+        };
+
+        local DropClasses = {
+            'BaseScript', 'Tool', 'Sound', 'BillboardGui', 'SurfaceGui', 'ForceField', 'Highlight',
+            'ParticleEmitter', 'Trail', 'Beam', 'Fire', 'Smoke', 'Sparkles', 'Light',
+        };
+
+        local Avatar = nil;
+        local AvatarHeight, AvatarCenterY = 0, 0;
+        local SkeletonPairs = {};
+        local Originals = {};
+        local ChamsKey = nil;
+        local StatusText = 'Loading avatar...';
+        local Angle = 0;
+        local Dragging = false;
+        local NeedsReload = true;
+        local NextTry = 0;
+
+        local function ShouldDrop(Inst)
+            for _, ClassName in next, DropClasses do
+                if Inst:IsA(ClassName) then
+                    return true;
+                end;
+            end;
+
+            return false;
+        end;
+
+        local function RestoreChams()
+            for Inst, Saved in next, Originals do
+                if Saved.Kind == 'Part' then
+                    Inst.Color = Saved.Color;
+                    Inst.Material = Saved.Material;
+                    Inst.Transparency = Saved.Transparency;
+
+                    if Saved.TextureID ~= nil then
+                        Inst.TextureID = Saved.TextureID;
+                    end;
+                elseif Saved.Kind == 'Decal' then
+                    Inst.Transparency = Saved.Transparency;
+                elseif Saved.Kind == 'Parent' then
+                    Inst.Parent = Saved.Parent;
+                end;
+            end;
+
+            table.clear(Originals);
+            ChamsKey = nil;
+        end;
+
+        -- Flat color over the whole body: textures and clothing are hidden until chams are switched off again.
+        local function ApplyChams(Color, Transparency)
+            if next(Originals) == nil then
+                for _, Inst in next, Avatar:GetDescendants() do
+                    if Inst:IsA('BasePart') then
+                        local Saved = { Kind = 'Part'; Color = Inst.Color; Material = Inst.Material; Transparency = Inst.Transparency; };
+
+                        if Inst:IsA('MeshPart') then
+                            Saved.TextureID = Inst.TextureID;
+                        end;
+
+                        Originals[Inst] = Saved;
+                    elseif Inst:IsA('Decal') then
+                        Originals[Inst] = { Kind = 'Decal'; Transparency = Inst.Transparency; };
+                    elseif Inst:IsA('Clothing') or Inst:IsA('ShirtGraphic') or Inst:IsA('SurfaceAppearance') then
+                        Originals[Inst] = { Kind = 'Parent'; Parent = Inst.Parent; };
+                    end;
+                end;
+            end;
+
+            for Inst, Saved in next, Originals do
+                if Saved.Kind == 'Part' then
+                    -- the invisible root part stays invisible
+                    if Saved.Transparency < 0.99 then
+                        Inst.Color = Color;
+                        Inst.Material = Enum.Material.SmoothPlastic;
+                        Inst.Transparency = math.clamp(Transparency, 0, 0.9);
+
+                        if Saved.TextureID ~= nil then
+                            Inst.TextureID = '';
+                        end;
+                    end;
+                elseif Saved.Kind == 'Decal' then
+                    Inst.Transparency = 1;
+                elseif Saved.Kind == 'Parent' then
+                    Inst.Parent = nil;
+                end;
+            end;
+        end;
+
+        local function ClearAvatar()
+            table.clear(Originals);
+            ChamsKey = nil;
+            SkeletonPairs = {};
+
+            if Avatar then
+                Avatar:Destroy();
+                Avatar = nil;
+            end;
+        end;
+
+        -- Returns true when an avatar is on stage. On failure StatusText says why.
+        local function LoadAvatar()
+            ClearAvatar();
+
+            local Model, Source = nil, nil;
+            local Character = LocalPlayer.Character;
+
+            if Character and Character:FindFirstChild('HumanoidRootPart') and Character:FindFirstChildOfClass('Humanoid') then
+                local WasArchivable = Character.Archivable;
+                Character.Archivable = true;
+
+                local Ok, Clone = pcall(function()
+                    return Character:Clone();
+                end);
+
+                Character.Archivable = WasArchivable;
+
+                if Ok and typeof(Clone) == 'Instance' then
+                    Model, Source = Clone, 'character clone';
+                end;
+            end;
+
+            if not Model then
+                local Ok, Result = pcall(function()
+                    return Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId);
+                end);
+
+                if Ok and typeof(Result) == 'Instance' then
+                    Model, Source = Result, 'CreateHumanoidModelFromUserId';
+                end;
+            end;
+
+            if not Model then
+                StatusText = 'Avatar unavailable: no character to clone and CreateHumanoidModelFromUserId failed.';
+                return false;
+            end;
+
+            for _, Inst in next, Model:GetDescendants() do
+                if ShouldDrop(Inst) then
+                    Inst:Destroy();
+                elseif Inst:IsA('BasePart') then
+                    Inst.Anchored = true;
+                    Inst.CanCollide = false;
+                end;
+            end;
+
+            local Root = Model:FindFirstChild('HumanoidRootPart');
+
+            if not (Root and Root:IsA('BasePart')) then
+                Model:Destroy();
+                StatusText = 'Avatar unavailable: model has no HumanoidRootPart.';
+                return false;
+            end;
+
+            local Humanoid = Model:FindFirstChildOfClass('Humanoid');
+
+            if Humanoid then
+                Humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
+                Humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff;
+            end;
+
+            Model.Parent = Viewport;
+            Model.PrimaryPart = Root;
+            Model:PivotTo(CFrame.new());
+
+            local BoxCFrame, BoxSize = Model:GetBoundingBox();
+
+            if not (BoxSize.Magnitude == BoxSize.Magnitude and BoxSize.Y > 0.5 and BoxSize.Y < 200) then
+                Model:Destroy();
+                StatusText = 'Avatar unavailable: implausible model size ' .. tostring(BoxSize) .. '.';
+                return false;
+            end;
+
+            AvatarHeight = BoxSize.Y;
+            AvatarCenterY = BoxCFrame.Position.Y;
+
+            -- Front of a character is its -Z side, so the camera sits on -Z and looks toward +Z.
+            local Distance = (AvatarHeight * 0.5 * 1.35) / math.tan(math.rad(ViewCamera.FieldOfView) / 2);
+            ViewCamera.CFrame = CFrame.lookAt(Vector3.new(0, AvatarCenterY, -Distance), Vector3.new(0, AvatarCenterY, 0));
+
+            SkeletonPairs = {};
+
+            for _, Pair in next, (Model:FindFirstChild('UpperTorso') and R15Pairs or R6Pairs) do
+                local A, B = Model:FindFirstChild(Pair[1]), Model:FindFirstChild(Pair[2]);
+
+                if A and B and A:IsA('BasePart') and B:IsA('BasePart') then
+                    table.insert(SkeletonPairs, { A, B });
+                end;
+            end;
+
+            Avatar = Model;
+            StatusText = '';
+
+            if Console then
+                Console:Log('ESP preview avatar loaded (' .. Source .. ', ' .. #SkeletonPairs .. ' skeleton segments).', 'success');
+            end;
+
+            return true;
+        end;
+
+        -- Click and hold turns the avatar with the mouse and stops the automatic spin until the button is released.
+        Hit.InputBegan:Connect(function(Input)
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Dragging = true;
+
+                if Window.Gui.DisplayOrder ~= Library.TopOrder then
+                    Window.Gui.DisplayOrder = Library:NextOrder();
+                end;
+            end;
+        end);
+
+        Track(InputService.InputEnded:Connect(function(Input)
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Dragging = false;
+            end;
+        end));
+
+        Track(InputService.InputChanged:Connect(function(Input)
+            if Dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
+                Angle = Angle + Input.Delta.X * DragSensitivity;
+            end;
+        end));
+
+        Track(LocalPlayer.CharacterAdded:Connect(function()
+            NeedsReload = true;
+            NextTry = os.clock() + 2;
+        end));
+
+        table.insert(Shell.Cleanups, function()
+            ClearAvatar();
+        end);
 
         local SampleHealth = 0.72;
 
@@ -636,23 +934,65 @@ function Module.Create(Library, Config)
 
             Hint.Visible = not AnyBound;
 
-            local FigX = math.floor((SW - 70) / 2);
-            local FigY = math.floor((SH - 150) / 2) - 6;
-            Fig.Position = UDim2.fromOffset(FigX, FigY);
+            local function HideOverlays()
+                BoxOutline.Visible = false;
+                Box.Visible = false;
+                HealthBack.Visible = false;
+                NameLabel.Visible = false;
+                DistanceLabel.Visible = false;
+                TracerLine.Visible = false;
 
-            local Pad = 8;
-            local BX, BY, BW, BH = FigX - Pad, FigY - Pad, 70 + Pad * 2, 150 + Pad * 2;
+                for _, Corner in next, Corners do
+                    Corner.Visible = false;
+                end;
 
-            -- chams
-            local ChamsOn = On('Chams');
-            local ChamsColor, ChamsTransparency = Pick('ChamsColor', Library.AccentColor);
-
-            for _, Part in next, Parts do
-                Part.BackgroundColor3 = ChamsOn and ChamsColor or BaseGrey;
-                Part.BackgroundTransparency = ChamsOn and math.clamp(ChamsTransparency, 0, 0.9) or 0;
+                for _, Line in next, SkeletonLines do
+                    Line.Visible = false;
+                end;
             end;
 
-            -- box
+            local Loaded = Avatar ~= nil and Avatar.Parent ~= nil;
+
+            StatusLabel.Visible = not Loaded;
+            StatusLabel.Text = StatusText;
+
+            if not Loaded then
+                HideOverlays();
+                return;
+            end;
+
+            local ViewSize = Vector2.new(SW, SH);
+            local CameraCFrame, FieldOfView = ViewCamera.CFrame, ViewCamera.FieldOfView;
+
+            local Top = ProjectPoint(CameraCFrame, FieldOfView, ViewSize, Vector3.new(0, AvatarCenterY + AvatarHeight / 2, 0));
+            local Bottom = ProjectPoint(CameraCFrame, FieldOfView, ViewSize, Vector3.new(0, AvatarCenterY - AvatarHeight / 2, 0));
+
+            if not Top or not Bottom then
+                HideOverlays();
+                return;
+            end;
+
+            -- chams
+            if On('Chams') then
+                local ChamsColor, ChamsTransparency = Pick('ChamsColor', Library.AccentColor);
+                local Key = ChamsColor:ToHex() .. ':' .. tostring(ChamsTransparency);
+
+                if Key ~= ChamsKey then
+                    ApplyChams(ChamsColor, ChamsTransparency);
+                    ChamsKey = Key;
+                end;
+            elseif ChamsKey ~= nil then
+                RestoreChams();
+            end;
+
+            -- box (fixed to the standing avatar, so it does not swing while the model turns)
+            local Pad = 4;
+            local FigHeight = Bottom.Y - Top.Y;
+            local BH = FigHeight + Pad * 2;
+            local BW = FigHeight * BoxAspect + Pad * 2;
+            local BX = Top.X - BW / 2;
+            local BY = Top.Y - Pad;
+
             local BoxColor = Pick('BoxColor', Color3.new(1, 1, 1));
             local BoxOn = On('Box');
             local StyleOption = Options[Bind.BoxStyle];
@@ -732,49 +1072,55 @@ function Module.Create(Library, Config)
                 TracerLine.Visible = false;
             end;
 
-            -- skeleton
-            if On('Skeleton') then
-                local Color = Pick('SkeletonColor', Color3.new(1, 1, 1));
+            -- skeleton, projected from the real joints so it turns with the avatar
+            local SkeletonOn = On('Skeleton');
+            local SkeletonColor = Pick('SkeletonColor', Color3.new(1, 1, 1));
 
-                local function J(X, Y)
-                    return Vector2.new(FigX + X, FigY + Y);
+            for Idx, Line in next, SkeletonLines do
+                local Pair = SkeletonPairs[Idx];
+                local A, B;
+
+                if SkeletonOn and Pair and Pair[1].Parent and Pair[2].Parent then
+                    A = ProjectPoint(CameraCFrame, FieldOfView, ViewSize, Pair[1].Position);
+                    B = ProjectPoint(CameraCFrame, FieldOfView, ViewSize, Pair[2].Position);
                 end;
 
-                local Segments = {
-                    { J(35, 22), J(35, 80) },  -- spine
-                    { J(35, 11), J(35, 22) },  -- neck
-                    { J(16, 30), J(54, 30) },  -- shoulders
-                    { J(16, 30), J(9, 74) },   -- left arm
-                    { J(54, 30), J(61, 74) },  -- right arm
-                    { J(35, 80), J(26, 146) }, -- left leg
-                    { J(35, 80), J(43, 146) }, -- right leg
-                };
-
-                for Idx, Line in next, SkeletonLines do
-                    SetLine(Line, Segments[Idx][1], Segments[Idx][2], Color, 1);
-                end;
-            else
-                for _, Line in next, SkeletonLines do
+                if A and B then
+                    SetLine(Line, A, B, SkeletonColor, 1);
+                else
                     Line.Visible = false;
                 end;
             end;
         end;
 
-        local Last = 0;
         local WarnedOnce = false;
 
-        Track(RunService.Heartbeat:Connect(function()
+        Track(RunService.RenderStepped:Connect(function(Delta)
             if not Window.Visible then
+                Dragging = false;
                 return;
             end;
 
-            local Now = os.clock();
+            if (Avatar == nil or NeedsReload) and os.clock() >= NextTry then
+                NextTry = os.clock() + ReloadDelay;
+                NeedsReload = false;
 
-            if Now - Last < 0.1 then
-                return;
+                local Ok, Result = pcall(LoadAvatar);
+
+                if not Ok then
+                    ClearAvatar();
+                    StatusText = 'Avatar unavailable: ' .. tostring(Result);
+                end;
             end;
 
-            Last = Now;
+            if Avatar and Avatar.Parent then
+                if not Dragging then
+                    Angle = Angle + AutoSpeed * Delta;
+                end;
+
+                Angle = Angle % (math.pi * 2);
+                Avatar:PivotTo(CFrame.Angles(0, Angle, 0));
+            end;
 
             local Ok, Err = pcall(Preview.Refresh, Preview);
 
@@ -946,7 +1292,7 @@ function Module.Create(Library, Config)
             Row.TeamBar.BackgroundColor3 = (Player.Team and Player.TeamColor.Color) or Library.OutlineColor;
 
             local Selected = (PlayerList.Selected == Player);
-            Row.Stroke.Color = Selected and Library.AccentColor or Library.OutlineColor;
+            Row.Frame.BorderColor3 = Selected and Library.AccentColor or Library.OutlineColor;
 
             local Needle = Filter:lower();
             Row.Frame.Visible = (Needle == '')
@@ -994,16 +1340,14 @@ function Module.Create(Library, Config)
 
             Row.Frame = Library:Create('Frame', {
                 BackgroundColor3 = Library.MainColor;
-                BorderSizePixel = 0;
+                BorderColor3 = Library.OutlineColor;
+                BorderMode = Enum.BorderMode.Inset;
                 Size = UDim2.new(1, -6, 0, 26);
                 ZIndex = 4;
                 Parent = Scroll;
             });
 
             Library:AddToRegistry(Row.Frame, { BackgroundColor3 = 'MainColor'; });
-            Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = Row.Frame; });
-
-            Row.Stroke = Library:Create('UIStroke', { Color = Library.OutlineColor; Thickness = 1; Parent = Row.Frame; });
 
             Row.TeamBar = Library:Create('Frame', {
                 BorderSizePixel = 0;
@@ -1013,7 +1357,6 @@ function Module.Create(Library, Config)
                 Parent = Row.Frame;
             });
 
-            Library:Create('UICorner', { CornerRadius = UDim.new(1, 0); Parent = Row.TeamBar; });
 
             Row.Name = Library:CreateLabel({
                 Position = UDim2.fromOffset(14, 0);
@@ -1208,7 +1551,7 @@ function Module.Create(Library, Config)
 
     local BarOuter = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0.5, 0);
-        BackgroundColor3 = Library.Black;
+        BackgroundColor3 = Color3.new(0, 0, 0);
         BorderSizePixel = 0;
         Position = UDim2.new(0.5, 0, 0, 8);
         Size = UDim2.fromOffset(BarWidth + 2, BarHeight + 2);
@@ -1216,20 +1559,21 @@ function Module.Create(Library, Config)
         Parent = TaskbarGui;
     });
 
-    Library:AddToRegistry(BarOuter, { BackgroundColor3 = 'Black'; });
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 10); Parent = BarOuter; });
 
     local BarInner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
-        BorderSizePixel = 0;
+        BorderColor3 = Library.AccentColor;
+        BorderMode = Enum.BorderMode.Inset;
         Position = UDim2.new(0, 1, 0, 1);
         Size = UDim2.new(1, -2, 1, -2);
         ZIndex = 2;
         Parent = BarOuter;
     });
 
-    Library:AddToRegistry(BarInner, { BackgroundColor3 = 'MainColor'; });
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 9); Parent = BarInner; });
+    Library:AddToRegistry(BarInner, {
+        BackgroundColor3 = 'MainColor';
+        BorderColor3 = 'AccentColor';
+    });
 
     local function Rect(Parent, X, Y, W, H, Radius)
         local Frame = Library:Create('Frame', {
@@ -1240,10 +1584,6 @@ function Module.Create(Library, Config)
             ZIndex = 5;
             Parent = Parent;
         });
-
-        if Radius then
-            Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius); Parent = Frame; });
-        end;
 
         return Frame;
     end;
@@ -1312,7 +1652,6 @@ function Module.Create(Library, Config)
         });
 
         Library:AddToRegistry(Frame, { BackgroundColor3 = 'BackgroundColor'; });
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 6); Parent = Frame; });
 
         local Underline = Rect(Frame, 9, 28, 14, 2, 1);
         Underline.BackgroundColor3 = Library.AccentColor;
