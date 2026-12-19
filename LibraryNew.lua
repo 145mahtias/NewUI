@@ -10,6 +10,53 @@ local LocalPlayer = Players.LocalPlayer;
 local Mouse = LocalPlayer:GetMouse();
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
+local HttpService = game:GetService('HttpService');
+
+-- < ProggyClean >
+-- Downloaded once into the workspace folder and reused after that. When the executor has no file functions or the
+-- download fails, the library keeps Enum.Font.Code at the same size, so nothing breaks.
+local FontFolder = 'LinoriaLibSettings/fonts';
+local FontUrl = 'https://raw.githubusercontent.com/ocornut/imgui/master/misc/fonts/ProggyClean.ttf';
+local FontSize = 12;
+
+local function LoadProggyClean()
+    if not (writefile and readfile and isfile and isfolder and makefolder and getcustomasset) then
+        return nil, 'executor is missing file functions or getcustomasset';
+    end;
+
+    local Ok, Result = pcall(function()
+        for _, Path in next, { 'LinoriaLibSettings', FontFolder } do
+            if not isfolder(Path) then
+                makefolder(Path);
+            end;
+        end;
+
+        local TtfPath = FontFolder .. '/ProggyClean.ttf';
+        local JsonPath = FontFolder .. '/ProggyClean.json';
+
+        local Data = isfile(TtfPath) and readfile(TtfPath) or '';
+
+        if #Data < 1000 then
+            Data = game:HttpGet(FontUrl);
+            assert(#Data > 1000, 'download returned ' .. #Data .. ' bytes');
+            writefile(TtfPath, Data);
+        end;
+
+        -- the family file is rewritten every run because getcustomasset paths belong to the session
+        writefile(JsonPath, HttpService:JSONEncode({
+            name = 'ProggyClean';
+            faces = { { name = 'Regular'; weight = 400; style = 'normal'; assetId = getcustomasset(TtfPath); } };
+        }));
+
+        return Font.new(getcustomasset(JsonPath));
+    end);
+
+    if Ok and typeof(Result) == 'Font' then
+        return Result;
+    end;
+
+    return nil, tostring(Result);
+end;
 
 local ScreenGui = Instance.new('ScreenGui');
 ProtectGui(ScreenGui);
@@ -50,6 +97,7 @@ local Library = {
 
     Black = Color3.new(0, 0, 0);
     Font = Enum.Font.Code,
+    FontSize = FontSize;
 
     OpenedFrames = {};
     DependencyBoxes = {};
@@ -66,6 +114,28 @@ local Library = {
     FloatOpenCount = 0;
     TopOrder = 10;
 };
+
+do
+    local Face, Reason = LoadProggyClean();
+    Library.FontFace = Face;
+
+    if not Face then
+        warn('[LinoriaLib] ProggyClean unavailable (' .. tostring(Reason) .. '), using Enum.Font.Code.');
+    end;
+end;
+
+local FastTween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+
+function Library:Tween(Inst, Properties, Info)
+    if typeof(Inst) ~= 'Instance' then
+        return;
+    end;
+
+    local Tween = TweenService:Create(Inst, Info or FastTween, Properties);
+    Tween:Play();
+
+    return Tween;
+end;
 
 local RainbowStep = 0
 local Hue = 0
@@ -148,6 +218,19 @@ function Library:Create(Class, Properties)
 
     for Property, Value in next, Properties do
         _Instance[Property] = Value;
+    end;
+
+    -- every text object uses the library font at the library size unless it asked for a different font
+    if _Instance:IsA('TextLabel') or _Instance:IsA('TextBox') or _Instance:IsA('TextButton') then
+        local Requested = Properties.Font;
+
+        if Requested == nil or Requested == Library.Font then
+            if Library.FontFace then
+                _Instance.FontFace = Library.FontFace;
+            end;
+
+            _Instance.TextSize = Library.FontSize;
+        end;
     end;
 
     return _Instance;
@@ -269,28 +352,35 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 end
 
 function Library:OnHighlight(HighlightInstance, Instance, Properties, PropertiesDefault)
-    HighlightInstance.MouseEnter:Connect(function()
+    local function Apply(Set)
         local Reg = Library.RegistryMap[Instance];
+        local Tweened = {};
 
-        for Property, ColorIdx in next, Properties do
-            Instance[Property] = Library[ColorIdx] or ColorIdx;
+        for Property, ColorIdx in next, Set do
+            local Value = Library[ColorIdx] or ColorIdx;
+
+            if typeof(Value) == 'Color3' then
+                Tweened[Property] = Value;
+            else
+                Instance[Property] = Value;
+            end;
 
             if Reg and Reg.Properties[Property] then
                 Reg.Properties[Property] = ColorIdx;
             end;
         end;
+
+        if next(Tweened) then
+            Library:Tween(Instance, Tweened);
+        end;
+    end;
+
+    HighlightInstance.MouseEnter:Connect(function()
+        Apply(Properties);
     end)
 
     HighlightInstance.MouseLeave:Connect(function()
-        local Reg = Library.RegistryMap[Instance];
-
-        for Property, ColorIdx in next, PropertiesDefault do
-            Instance[Property] = Library[ColorIdx] or ColorIdx;
-
-            if Reg and Reg.Properties[Property] then
-                Reg.Properties[Property] = ColorIdx;
-            end;
-        end;
+        Apply(PropertiesDefault);
     end)
 end;
 
@@ -326,8 +416,40 @@ function Library:MapValue(Value, MinA, MaxA, MinB, MaxB)
     return (1 - ((Value - MinA) / (MaxA - MinA))) * MinB + ((Value - MinA) / (MaxA - MinA)) * MaxB;
 end;
 
+Library.BoundsCache = {};
+
 function Library:GetTextBounds(Text, Font, Size, Resolution)
-    local Bounds = TextService:GetTextSize(Text, Size, Font, Resolution or Vector2.new(1920, 1080))
+    if Library.FontFace then
+        local Width = Resolution and Resolution.X or 1920;
+
+        if Width ~= Width or Width > 100000 then
+            Width = 100000;
+        end;
+
+        local Key = tostring(Text) .. '|' .. tostring(math.floor(Width));
+        local Cached = Library.BoundsCache[Key];
+
+        if Cached then
+            return Cached.X, Cached.Y;
+        end;
+
+        local Ok, Bounds = pcall(function()
+            local Params = Instance.new('GetTextBoundsParams');
+            Params.Text = tostring(Text);
+            Params.Font = Library.FontFace;
+            Params.Size = Library.FontSize;
+            Params.Width = Width;
+
+            return TextService:GetTextBoundsAsync(Params);
+        end);
+
+        if Ok and typeof(Bounds) == 'Vector2' then
+            Library.BoundsCache[Key] = Bounds;
+            return Bounds.X, Bounds.Y;
+        end;
+    end;
+
+    local Bounds = TextService:GetTextSize(Text, Library.FontSize, Font, Resolution or Vector2.new(1920, 1080))
     return Bounds.X, Bounds.Y
 end;
 
@@ -336,6 +458,13 @@ function Library:GetDarkerColor(Color)
     return Color3.fromHSV(H, S, V / 1.5);
 end;
 Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor);
+
+function Library:GetAccentSequence()
+    return ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Library.AccentColor),
+        ColorSequenceKeypoint.new(1, Library.AccentColorDark),
+    });
+end;
 
 function Library:AddToRegistry(Instance, Properties, IsHud)
     local Idx = #Library.Registry + 1;
@@ -1125,14 +1254,97 @@ do
             Parent = ModeSelectInner;
         });
 
-        local ContainerLabel = Library:CreateLabel({
-            TextXAlignment = Enum.TextXAlignment.Left;
+        -- One row in the keybind list: state bar, name, mode tag and a key badge.
+        local RowText = tostring(Info.Text or ToggleLabel.Text);
+
+        local Row = Library:Create('Frame', {
+            BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 0, 18);
-            TextSize = 13;
             Visible = false;
             ZIndex = 110;
             Parent = Library.KeybindContainer;
-        },  true);
+        });
+
+        local RowGlow = Library:Create('Frame', {
+            BackgroundColor3 = Library.AccentColor;
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Size = UDim2.new(1, 0, 1, 0);
+            ZIndex = 110;
+            Parent = Row;
+        });
+
+        Library:Create('UIGradient', {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.78),
+                NumberSequenceKeypoint.new(1, 1),
+            });
+            Parent = RowGlow;
+        });
+
+        Library:AddToRegistry(RowGlow, { BackgroundColor3 = 'AccentColor'; }, true);
+
+        local RowBar = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0, 0.5);
+            BackgroundColor3 = Library.OutlineColor;
+            BorderSizePixel = 0;
+            Position = UDim2.new(0, 6, 0.5, 0);
+            Size = UDim2.fromOffset(2, 10);
+            ZIndex = 112;
+            Parent = Row;
+        });
+
+        Library:AddToRegistry(RowBar, { BackgroundColor3 = 'OutlineColor'; }, true);
+
+        local RowName = Library:CreateLabel({
+            Position = UDim2.fromOffset(14, 0);
+            Size = UDim2.new(1, -20, 1, 0);
+            Text = RowText;
+            TextXAlignment = Enum.TextXAlignment.Left;
+            ZIndex = 112;
+            Parent = Row;
+        }, true);
+
+        local RowMode = Library:CreateLabel({
+            AnchorPoint = Vector2.new(1, 0.5);
+            Position = UDim2.new(1, -40, 0.5, 0);
+            Size = UDim2.fromOffset(40, 14);
+            TextTransparency = 0.45;
+            TextXAlignment = Enum.TextXAlignment.Right;
+            ZIndex = 112;
+            Parent = Row;
+        }, true);
+
+        local BadgeOuter = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(1, 0.5);
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderSizePixel = 0;
+            Position = UDim2.new(1, -6, 0.5, 0);
+            Size = UDim2.fromOffset(24, 14);
+            ZIndex = 111;
+            Parent = Row;
+        });
+
+        local BadgeInner = Library:Create('Frame', {
+            BackgroundColor3 = Library.BackgroundColor;
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Position = UDim2.new(0, 1, 0, 1);
+            Size = UDim2.new(1, -2, 1, -2);
+            ZIndex = 112;
+            Parent = BadgeOuter;
+        });
+
+        Library:AddToRegistry(BadgeInner, {
+            BackgroundColor3 = 'BackgroundColor';
+            BorderColor3 = 'OutlineColor';
+        }, true);
+
+        local BadgeLabel = Library:CreateLabel({
+            Size = UDim2.new(1, 0, 1, 0);
+            ZIndex = 113;
+            Parent = BadgeInner;
+        }, true);
 
         local Modes = Info.Modes or { 'Always', 'Toggle', 'Hold' };
         local ModeButtons = {};
@@ -1189,27 +1401,36 @@ do
             end;
 
             local State = KeyPicker:GetState();
+            local KeyText = tostring(KeyPicker.Value);
+            local ModeText = string.lower(tostring(KeyPicker.Mode));
 
-            ContainerLabel.Text = string.format('[%s] %s (%s)', KeyPicker.Value, Info.Text, KeyPicker.Mode);
+            BadgeLabel.Text = KeyText;
+            RowMode.Text = ModeText;
 
-            ContainerLabel.Visible = true;
-            ContainerLabel.TextColor3 = State and Library.AccentColor or Library.FontColor;
+            local NameW = Library:GetTextBounds(RowText, Library.Font, Library.FontSize);
+            local ModeW = Library:GetTextBounds(ModeText, Library.Font, Library.FontSize);
+            local KeyW = Library:GetTextBounds(KeyText, Library.Font, Library.FontSize);
+            local BadgeW = KeyW + 10;
 
-            Library.RegistryMap[ContainerLabel].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
+            BadgeOuter.Size = UDim2.fromOffset(BadgeW, 14);
+            RowMode.Position = UDim2.new(1, -(BadgeW + 12), 0.5, 0);
+            RowMode.Size = UDim2.fromOffset(ModeW + 2, 14);
 
-            local YSize = 0
-            local XSize = 0
+            Row:SetAttribute('MinWidth', 14 + NameW + 16 + ModeW + 6 + BadgeW + 6);
+            Row:SetAttribute('Active', State);
+            Row.Visible = true;
 
-            for _, Label in next, Library.KeybindContainer:GetChildren() do
-                if Label:IsA('TextLabel') and Label.Visible then
-                    YSize = YSize + 18;
-                    if (Label.TextBounds.X > XSize) then
-                        XSize = Label.TextBounds.X
-                    end
-                end;
-            end;
+            -- colours tween between idle and active, the registry entries follow so a theme change keeps the state
+            Library:Tween(RowName, { TextColor3 = State and Library.AccentColor or Library.FontColor; });
+            Library:Tween(RowBar, { BackgroundColor3 = State and Library.AccentColor or Library.OutlineColor; });
+            Library:Tween(BadgeInner, { BorderColor3 = State and Library.AccentColor or Library.OutlineColor; });
+            Library:Tween(RowGlow, { BackgroundTransparency = State and 0 or 1; });
 
-            Library.KeybindFrame.Size = UDim2.new(0, math.max(XSize + 10, 210), 0, YSize + 23)
+            Library.RegistryMap[RowName].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
+            Library.RegistryMap[RowBar].Properties.BackgroundColor3 = State and 'AccentColor' or 'OutlineColor';
+            Library.RegistryMap[BadgeInner].Properties.BorderColor3 = State and 'AccentColor' or 'OutlineColor';
+
+            Library:UpdateKeybindList();
         end;
 
         function KeyPicker:GetState()
@@ -1932,8 +2153,10 @@ do
         end
 
         function Toggle:Display()
-            ToggleInner.BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor;
-            ToggleInner.BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+            Library:Tween(ToggleInner, {
+                BackgroundColor3 = Toggle.Value and Library.AccentColor or Library.MainColor;
+                BorderColor3 = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+            });
 
             Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'MainColor';
             Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'OutlineColor';
@@ -2799,9 +3022,10 @@ do
 
     local KeybindOuter = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0, 0.5);
-        BorderColor3 = Color3.new(0, 0, 0);
+        BackgroundColor3 = Color3.new(0, 0, 0);
+        BorderSizePixel = 0;
         Position = UDim2.new(0, 10, 0.5, 0);
-        Size = UDim2.new(0, 210, 0, 20);
+        Size = UDim2.new(0, 190, 0, 32);
         Visible = false;
         ZIndex = 100;
         Parent = Library.HudGui;
@@ -2811,7 +3035,9 @@ do
         BackgroundColor3 = Library.MainColor;
         BorderColor3 = Library.OutlineColor;
         BorderMode = Enum.BorderMode.Inset;
-        Size = UDim2.new(1, 0, 1, 0);
+        ClipsDescendants = true;
+        Position = UDim2.new(0, 1, 0, 1);
+        Size = UDim2.new(1, -2, 1, -2);
         ZIndex = 101;
         Parent = KeybindOuter;
     });
@@ -2821,32 +3047,107 @@ do
         BorderColor3 = 'OutlineColor';
     }, true);
 
-    local ColorFrame = Library:Create('Frame', {
+    Library:Create('UIGradient', {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(190, 190, 190))
+        });
+        Rotation = 90;
+        Parent = KeybindInner;
+    });
+
+    -- soft accent glow under the top line
+    local KeybindGlow = Library:Create('Frame', {
         BackgroundColor3 = Library.AccentColor;
         BorderSizePixel = 0;
-        Size = UDim2.new(1, 0, 0, 2);
+        Position = UDim2.new(0, 0, 0, 2);
+        Size = UDim2.new(1, 0, 0, 16);
         ZIndex = 102;
         Parent = KeybindInner;
     });
 
-    Library:AddToRegistry(ColorFrame, {
-        BackgroundColor3 = 'AccentColor';
+    Library:Create('UIGradient', {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.8),
+            NumberSequenceKeypoint.new(1, 1),
+        });
+        Rotation = 90;
+        Parent = KeybindGlow;
+    });
+
+    Library:AddToRegistry(KeybindGlow, { BackgroundColor3 = 'AccentColor'; }, true);
+
+    local KeybindLine = Library:Create('Frame', {
+        BackgroundColor3 = Color3.new(1, 1, 1);
+        BorderSizePixel = 0;
+        Size = UDim2.new(1, 0, 0, 2);
+        ZIndex = 103;
+        Parent = KeybindInner;
+    });
+
+    local KeybindLineGradient = Library:Create('UIGradient', {
+        Color = Library:GetAccentSequence();
+        Parent = KeybindLine;
+    });
+
+    Library:AddToRegistry(KeybindLineGradient, {
+        Color = function() return Library:GetAccentSequence(); end;
     }, true);
 
-    local KeybindLabel = Library:CreateLabel({
-        Size = UDim2.new(1, 0, 0, 20);
-        Position = UDim2.fromOffset(5, 2),
-        TextXAlignment = Enum.TextXAlignment.Left,
-
-        Text = 'Keybinds';
+    local KeybindMarker = Library:Create('Frame', {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(8, 10);
+        Size = UDim2.fromOffset(4, 4);
         ZIndex = 104;
         Parent = KeybindInner;
     });
 
+    Library:AddToRegistry(KeybindMarker, { BackgroundColor3 = 'AccentColor'; }, true);
+
+    local KeybindLabel = Library:CreateLabel({
+        Position = UDim2.fromOffset(18, 3);
+        Size = UDim2.new(1, -60, 0, 18);
+        Text = 'Keybinds';
+        TextXAlignment = Enum.TextXAlignment.Left;
+        ZIndex = 104;
+        Parent = KeybindInner;
+    }, true);
+
+    local KeybindCount = Library:CreateLabel({
+        AnchorPoint = Vector2.new(1, 0);
+        Position = UDim2.new(1, -8, 0, 3);
+        Size = UDim2.fromOffset(40, 18);
+        Text = '0/0';
+        TextTransparency = 0.45;
+        TextXAlignment = Enum.TextXAlignment.Right;
+        ZIndex = 104;
+        Parent = KeybindInner;
+    }, true);
+
+    local KeybindDivider = Library:Create('Frame', {
+        BackgroundColor3 = Library.OutlineColor;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 6, 0, 25);
+        Size = UDim2.new(1, -12, 0, 1);
+        ZIndex = 103;
+        Parent = KeybindInner;
+    });
+
+    Library:Create('UIGradient', {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        });
+        Parent = KeybindDivider;
+    });
+
+    Library:AddToRegistry(KeybindDivider, { BackgroundColor3 = 'OutlineColor'; }, true);
+
     local KeybindContainer = Library:Create('Frame', {
         BackgroundTransparency = 1;
-        Size = UDim2.new(1, 0, 1, -20);
-        Position = UDim2.new(0, 0, 0, 20);
+        Position = UDim2.new(0, 0, 0, 28);
+        Size = UDim2.new(1, 0, 1, -28);
         ZIndex = 1;
         Parent = KeybindInner;
     });
@@ -2857,14 +3158,43 @@ do
         Parent = KeybindContainer;
     });
 
-    Library:Create('UIPadding', {
-        PaddingLeft = UDim.new(0, 5),
-        Parent = KeybindContainer,
-    })
-
     Library.KeybindFrame = KeybindOuter;
     Library.KeybindContainer = KeybindContainer;
+    Library.KeybindCount = KeybindCount;
     Library:MakeDraggable(KeybindOuter);
+end;
+
+-- Sizes the keybind list to its rows (header 28, rows 18, 4 of padding) and refreshes the active counter.
+local KeybindTween = TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+
+function Library:UpdateKeybindList()
+    local Frame, Container = Library.KeybindFrame, Library.KeybindContainer;
+
+    if not (Frame and Container) then
+        return;
+    end;
+
+    local Rows, Active, Width = 0, 0, 0;
+
+    for _, Row in next, Container:GetChildren() do
+        if Row:IsA('Frame') and Row.Visible then
+            Rows = Rows + 1;
+
+            if Row:GetAttribute('Active') then
+                Active = Active + 1;
+            end;
+
+            Width = math.max(Width, Row:GetAttribute('MinWidth') or 0);
+        end;
+    end;
+
+    Library.KeybindCount.Text = Active .. '/' .. Rows;
+
+    local Target = UDim2.fromOffset(math.max(Width + 2, 170), 28 + Rows * 18 + 4 + 2);
+
+    if Frame.Size ~= Target then
+        Library:Tween(Frame, { Size = Target; }, KeybindTween);
+    end;
 end;
 
 function Library:SetWatermarkVisibility(Bool)
@@ -3041,6 +3371,9 @@ function Library:CreateFloatingWindow(Config)
         Groupboxes = {};
         Connections = {};
         OnVisibilityChanged = nil;
+        AutoSize = Config.AutoSize == true;
+        MaxHeight = tonumber(Config.MaxHeight) or 640;
+        HideToken = 0;
     };
 
     local Gui = Instance.new('ScreenGui');
@@ -3103,6 +3436,8 @@ function Library:CreateFloatingWindow(Config)
         Parent = Inner;
     });
 
+    CloseButton.TextSize = 18;
+
     Library:OnHighlight(CloseButton, CloseButton,
         { TextColor3 = 'RiskColor' },
         { TextColor3 = 'FontColor' }
@@ -3159,6 +3494,10 @@ function Library:CreateFloatingWindow(Config)
         end;
 
         Window.Visible = State;
+        Window.HideToken = Window.HideToken + 1;
+
+        local Token = Window.HideToken;
+
         Library.FloatOpenCount = math.max(0, Library.FloatOpenCount + (State and 1 or -1));
         Library:UpdateModal();
 
@@ -3176,6 +3515,8 @@ function Library:CreateFloatingWindow(Config)
             Gui.DisplayOrder = Library:NextOrder();
             Gui.Enabled = true;
 
+            Window:Fit();
+
             RestPosition = Outer.Position;
             Outer.Position = RestPosition + UDim2.fromOffset(0, 8);
 
@@ -3192,7 +3533,29 @@ function Library:CreateFloatingWindow(Config)
             Tween:Play();
         else
             Library:CloseOpenedFramesIn(Gui);
-            Gui.Enabled = false;
+
+            -- slide down a little, then switch the gui off once the slide is done
+            local Rest = Outer.Position;
+            RestPosition = Rest;
+
+            local Tween = TweenService:Create(Outer, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = Rest + UDim2.fromOffset(0, 8) });
+            ShowTween = Tween;
+            Tween:Play();
+
+            task.delay(0.1, function()
+                if Window.HideToken == Token and not Window.Destroyed then
+                    if ShowTween == Tween then
+                        ShowTween = nil;
+                    end;
+
+                    if RestPosition == Rest then
+                        Outer.Position = Rest;
+                        RestPosition = nil;
+                    end;
+
+                    Gui.Enabled = false;
+                end;
+            end);
         end;
 
         if Window.OnVisibilityChanged then
@@ -3242,6 +3605,40 @@ function Library:CreateFloatingWindow(Config)
 
     -- Groupboxes: same widgets as the main menu, stacked in one scrolling column.
     local Scroll;
+
+    -- AutoSize windows are exactly as tall as their groupboxes (title row 25 + frame margins 22 = 47 around the content).
+    function Window:Fit()
+        if (not Window.AutoSize) or Window.Destroyed or (not Scroll) then
+            return;
+        end;
+
+        local Content, Count = 0, 0;
+
+        for _, Element in next, Scroll:GetChildren() do
+            if Element:IsA('GuiObject') and Element.Visible then
+                Content = Content + Element.Size.Y.Offset;
+                Count = Count + 1;
+            end;
+        end;
+
+        Content = Content + math.max(0, Count - 1) * 8;
+
+        local Wanted = Content + 47;
+        Scroll.ScrollBarThickness = (Wanted > Window.MaxHeight) and 3 or 0;
+        Wanted = math.clamp(Wanted, 60, Window.MaxHeight);
+
+        local Target = UDim2.new(Config.Size.X.Scale, Config.Size.X.Offset, 0, Wanted);
+
+        if Outer.Size == Target then
+            return;
+        end;
+
+        if Window.Visible then
+            Library:Tween(Outer, { Size = Target; });
+        else
+            Outer.Size = Target;
+        end;
+    end;
 
     local function EnsureScroll()
         if Scroll then
@@ -3358,6 +3755,15 @@ function Library:CreateFloatingWindow(Config)
         setmetatable(Groupbox, BaseGroupbox);
 
         Groupbox:AddBlank(3);
+        Groupbox:Resize();
+
+        local BaseResize = Groupbox.Resize;
+
+        function Groupbox:Resize()
+            BaseResize(Groupbox);
+            Window:Fit();
+        end;
+
         Groupbox:Resize();
 
         Window.Groupboxes[Name] = Groupbox;
