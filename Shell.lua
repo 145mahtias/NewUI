@@ -8,6 +8,9 @@
 -- })
 --
 -- Call it after Library:CreateWindow, so the first taskbar icon can toggle the main menu.
+--
+-- Closing the main menu also hides the taskbar and every floating window (they come back with it).
+-- Pass HideWithMenu = false in the config table to keep the taskbar and windows on screen instead.
 
 local Players = game:GetService('Players');
 local RunService = game:GetService('RunService');
@@ -1146,6 +1149,8 @@ function Module.Create(Library, Config)
             Title = 'Config';
             Id = 'Config';
             Size = WindowSize('Config', 278, 440);
+            AutoSize = true; -- height follows the groupboxes, no empty space under the last button
+            MaxHeight = Config.ConfigMaxHeight or 560;
             Position = WindowPosition('Config', 1060, 60);
         });
 
@@ -1528,6 +1533,9 @@ function Module.Create(Library, Config)
 
     -- < Taskbar >
 
+    local HideWithMenu = Config.HideWithMenu ~= false;
+    local TaskbarUserVisible = true;
+
     local TaskbarGui = Instance.new('ScreenGui');
     ProtectGui(TaskbarGui);
 
@@ -1535,9 +1543,10 @@ function Module.Create(Library, Config)
     TaskbarGui.ZIndexBehavior = Enum.ZIndexBehavior.Global;
     TaskbarGui.ResetOnSpawn = false;
     TaskbarGui.DisplayOrder = 10000;
+    TaskbarGui.Enabled = false;
     TaskbarGui.Parent = CoreGui;
 
-    local ButtonSize, Gap, Pad = 32, 4, 6;
+    local ButtonSize, Gap, Pad, DividerGap = 34, 2, 6, 9;
     local Entries = {
         { Name = 'UI'; Tip = 'Menu'; };
         { Name = 'ESP'; Tip = 'ESP preview'; Window = Shell.Windows.ESPPreview; };
@@ -1546,129 +1555,315 @@ function Module.Create(Library, Config)
         { Name = 'Players'; Tip = 'Player list'; Window = Shell.Windows.PlayerList; };
     };
 
-    local BarWidth = Pad * 2 + #Entries * ButtonSize + (#Entries - 1) * Gap;
-    local BarHeight = Pad * 2 + ButtonSize;
+    -- the menu button sits apart from the window buttons, with a divider in the gap
+    local function SlotX(Index)
+        local X = Pad + (Index - 1) * (ButtonSize + Gap);
 
-    local BarOuter = Library:Create('Frame', {
+        if Index > 1 then
+            X = X + DividerGap;
+        end;
+
+        return X;
+    end;
+
+    local BarWidth = SlotX(#Entries) + ButtonSize + Pad + 2;
+    local BarHeight = Pad * 2 + ButtonSize + 4;
+
+    local ShownPosition = UDim2.new(0.5, 0, 0, 10);
+    local HiddenPosition = UDim2.new(0.5, 0, 0, -18);
+    local ShadowTransparency = 0.6;
+
+    local Holder = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0.5, 0);
-        BackgroundColor3 = Color3.new(0, 0, 0);
-        BorderSizePixel = 0;
-        Position = UDim2.new(0.5, 0, 0, 8);
-        Size = UDim2.fromOffset(BarWidth + 2, BarHeight + 2);
+        BackgroundTransparency = 1;
+        Position = HiddenPosition;
+        Size = UDim2.fromOffset(BarWidth, BarHeight);
         ZIndex = 1;
         Parent = TaskbarGui;
     });
 
+    local Shadow = Library:Create('Frame', {
+        BackgroundColor3 = Color3.new(0, 0, 0);
+        BackgroundTransparency = 1;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(0, 3);
+        Size = UDim2.fromScale(1, 1);
+        ZIndex = 1;
+        Parent = Holder;
+    });
+
+    -- CanvasGroup so the whole bar fades as one piece
+    local Bar = Library:Create('CanvasGroup', {
+        BackgroundColor3 = Color3.new(0, 0, 0);
+        BorderSizePixel = 0;
+        GroupTransparency = 1;
+        Size = UDim2.fromScale(1, 1);
+        ZIndex = 2;
+        Parent = Holder;
+    });
 
     local BarInner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.AccentColor;
+        BorderColor3 = Library.OutlineColor;
         BorderMode = Enum.BorderMode.Inset;
         Position = UDim2.new(0, 1, 0, 1);
         Size = UDim2.new(1, -2, 1, -2);
-        ZIndex = 2;
-        Parent = BarOuter;
+        ZIndex = 3;
+        Parent = Bar;
     });
 
     Library:AddToRegistry(BarInner, {
         BackgroundColor3 = 'MainColor';
-        BorderColor3 = 'AccentColor';
+        BorderColor3 = 'OutlineColor';
     });
 
-    local function Rect(Parent, X, Y, W, H, Radius)
+    Library:Create('UIGradient', {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
+        });
+        Rotation = 90;
+        Parent = BarInner;
+    });
+
+    -- accent glow under the top line
+    local BarGlow = Library:Create('Frame', {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 0, 0, 2);
+        Size = UDim2.new(1, 0, 0, 14);
+        ZIndex = 3;
+        Parent = BarInner;
+    });
+
+    Library:Create('UIGradient', {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.82),
+            NumberSequenceKeypoint.new(1, 1),
+        });
+        Rotation = 90;
+        Parent = BarGlow;
+    });
+
+    Library:AddToRegistry(BarGlow, { BackgroundColor3 = 'AccentColor'; });
+
+    local BarLine = Library:Create('Frame', {
+        BackgroundColor3 = Color3.new(1, 1, 1);
+        BorderSizePixel = 0;
+        Size = UDim2.new(1, 0, 0, 2);
+        ZIndex = 4;
+        Parent = BarInner;
+    });
+
+    local BarLineGradient = Library:Create('UIGradient', {
+        Color = Library:GetAccentSequence();
+        Parent = BarLine;
+    });
+
+    Library:AddToRegistry(BarLineGradient, {
+        Color = function() return Library:GetAccentSequence(); end;
+    });
+
+    local Divider = Library:Create('Frame', {
+        AnchorPoint = Vector2.new(0.5, 0.5);
+        BackgroundColor3 = Library.OutlineColor;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(SlotX(1) + ButtonSize + math.floor((Gap + DividerGap) / 2), Pad + 1 + ButtonSize / 2);
+        Size = UDim2.fromOffset(1, ButtonSize - 4);
+        ZIndex = 4;
+        Parent = BarInner;
+    });
+
+    Library:Create('UIGradient', {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        });
+        Rotation = 90;
+        Parent = Divider;
+    });
+
+    Library:AddToRegistry(Divider, { BackgroundColor3 = 'OutlineColor'; });
+
+    -- Icons are drawn from sharp frames on an 18x18 canvas, so they need no asset ids.
+    -- Config.IconImages = { UI = 'rbxassetid://...' } swaps any of them for an image.
+    local function Block(Canvas, Add, X, Y, W, H, Transparency)
         local Frame = Library:Create('Frame', {
             BackgroundColor3 = Library.FontColor;
             BorderSizePixel = 0;
             Position = UDim2.fromOffset(X, Y);
             Size = UDim2.fromOffset(W, H);
-            ZIndex = 5;
-            Parent = Parent;
+            ZIndex = 7;
+            Parent = Canvas;
         });
+
+        Add(Frame, 'BackgroundColor3');
+
+        if Transparency then
+            Frame.BackgroundTransparency = Transparency;
+        end;
 
         return Frame;
     end;
 
-    -- Icons are drawn from frames so they need no asset ids. Config.IconImages = { UI = 'rbxassetid://...' } swaps any of them for an image.
+    local function Outline(Canvas, Add, X, Y, W, H, T)
+        Block(Canvas, Add, X, Y, W, T);
+        Block(Canvas, Add, X, Y + H - T, W, T);
+        Block(Canvas, Add, X, Y, T, H);
+        Block(Canvas, Add, X + W - T, Y, T, H);
+    end;
+
     local IconBuilders = {
+        -- window with a title bar and two panes
         UI = function(Canvas, Add)
-            for _, At in next, { { 1, 1 }, { 9, 1 }, { 1, 9 }, { 9, 9 } } do
-                Add(Rect(Canvas, At[1], At[2], 6, 6, 1), 'BackgroundColor3');
-            end;
+            Outline(Canvas, Add, 1, 2, 16, 14, 1);
+            Block(Canvas, Add, 1, 2, 16, 4);
+            Block(Canvas, Add, 3, 8, 4, 6);
+            Block(Canvas, Add, 9, 8, 6, 2);
+            Block(Canvas, Add, 9, 12, 6, 2);
         end;
 
+        -- corner brackets around a figure
         ESP = function(Canvas, Add)
-            local L, T, R, B, Len, Th = 1, 1, 15, 15, 5, 2;
+            local L, T, R, B, Len, Th = 1, 1, 17, 17, 5, 2;
 
-            Add(Rect(Canvas, L, T, Len, Th), 'BackgroundColor3');
-            Add(Rect(Canvas, L, T, Th, Len), 'BackgroundColor3');
-            Add(Rect(Canvas, R - Len, T, Len, Th), 'BackgroundColor3');
-            Add(Rect(Canvas, R - Th, T, Th, Len), 'BackgroundColor3');
-            Add(Rect(Canvas, L, B - Th, Len, Th), 'BackgroundColor3');
-            Add(Rect(Canvas, L, B - Len, Th, Len), 'BackgroundColor3');
-            Add(Rect(Canvas, R - Len, B - Th, Len, Th), 'BackgroundColor3');
-            Add(Rect(Canvas, R - Th, B - Len, Th, Len), 'BackgroundColor3');
-            Add(Rect(Canvas, 6, 6, 4, 4, 2), 'BackgroundColor3');
+            Block(Canvas, Add, L, T, Len, Th);
+            Block(Canvas, Add, L, T, Th, Len);
+            Block(Canvas, Add, R - Len, T, Len, Th);
+            Block(Canvas, Add, R - Th, T, Th, Len);
+            Block(Canvas, Add, L, B - Th, Len, Th);
+            Block(Canvas, Add, L, B - Len, Th, Len);
+            Block(Canvas, Add, R - Len, B - Th, Len, Th);
+            Block(Canvas, Add, R - Th, B - Len, Th, Len);
+
+            Block(Canvas, Add, 7, 4, 4, 4);
+            Block(Canvas, Add, 5, 9, 8, 5);
         end;
 
+        -- three sliders
         Config = function(Canvas, Add)
-            for _, At in next, { { 2, 4 }, { 7, 9 }, { 12, 3 } } do
-                Add(Rect(Canvas, 1, At[1], 14, 2), 'BackgroundColor3');
-                Add(Rect(Canvas, At[2], At[1] - 2, 3, 6, 1), 'BackgroundColor3');
+            for _, At in next, { { 3, 4 }, { 9, 11 }, { 15, 7 } } do
+                Block(Canvas, Add, 1, At[1] - 1, 16, 2, 0.5);
+                Block(Canvas, Add, At[2], At[1] - 3, 3, 6);
             end;
         end;
 
+        -- prompt chevron and cursor
         Console = function(Canvas, Add)
-            local Label = Library:Create('TextLabel', {
-                BackgroundTransparency = 1;
-                Font = Enum.Font.Code;
-                Size = UDim2.fromScale(1, 1);
-                Text = '>_';
-                TextColor3 = Library.FontColor;
-                TextSize = 14;
-                ZIndex = 5;
-                Parent = Canvas;
-            });
+            for _, Arm in next, { { 7, 6, 45 }, { 7, 12, -45 } } do
+                local Frame = Library:Create('Frame', {
+                    AnchorPoint = Vector2.new(0.5, 0.5);
+                    BackgroundColor3 = Library.FontColor;
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromOffset(Arm[1], Arm[2]);
+                    Rotation = Arm[3];
+                    Size = UDim2.fromOffset(9, 2);
+                    ZIndex = 7;
+                    Parent = Canvas;
+                });
 
-            Add(Label, 'TextColor3');
+                Add(Frame, 'BackgroundColor3');
+            end;
+
+            Block(Canvas, Add, 11, 13, 6, 2);
         end;
 
+        -- head and shoulders
         Players = function(Canvas, Add)
-            Add(Rect(Canvas, 5, 0, 6, 6, 3), 'BackgroundColor3');
-            Add(Rect(Canvas, 2, 8, 12, 8, 4), 'BackgroundColor3');
+            Block(Canvas, Add, 6, 1, 6, 6);
+            Block(Canvas, Add, 5, 8, 8, 2);
+            Block(Canvas, Add, 3, 10, 12, 7);
         end;
     };
 
     local function MakeTaskbarButton(Index, Entry, Callback)
-        local Button = { Name = Entry.Name; Active = false; Parts = {}; };
+        local Button = { Name = Entry.Name; Active = false; Hover = false; Parts = {}; };
 
         local Frame = Library:Create('Frame', {
-            BackgroundColor3 = Library.BackgroundColor;
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
-            Position = UDim2.fromOffset(Pad + (Index - 1) * (ButtonSize + Gap), Pad);
+            Position = UDim2.fromOffset(SlotX(Index), Pad + 1);
             Size = UDim2.fromOffset(ButtonSize, ButtonSize);
-            ZIndex = 3;
+            ZIndex = 4;
             Parent = BarInner;
         });
 
-        Library:AddToRegistry(Frame, { BackgroundColor3 = 'BackgroundColor'; });
-
-        local Underline = Rect(Frame, 9, 28, 14, 2, 1);
-        Underline.BackgroundColor3 = Library.AccentColor;
-        Underline.Visible = false;
-        Library:AddToRegistry(Underline, { BackgroundColor3 = 'AccentColor'; });
-
-        local Canvas = Library:Create('Frame', {
-            AnchorPoint = Vector2.new(0.5, 0.5);
+        local Back = Library:Create('Frame', {
+            BackgroundColor3 = Library.BackgroundColor;
             BackgroundTransparency = 1;
-            Position = UDim2.new(0.5, 0, 0.5, -1);
-            Size = UDim2.fromOffset(16, 16);
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.fromScale(1, 1);
             ZIndex = 4;
             Parent = Frame;
         });
 
+        Library:Create('UIGradient', {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
+            });
+            Rotation = 90;
+            Parent = Back;
+        });
+
+        Library:AddToRegistry(Back, {
+            BackgroundColor3 = 'BackgroundColor';
+            BorderColor3 = 'OutlineColor';
+        });
+
+        local Glow = Library:Create('Frame', {
+            BackgroundColor3 = Library.AccentColor;
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Size = UDim2.fromScale(1, 1);
+            ZIndex = 5;
+            Parent = Frame;
+        });
+
+        Library:Create('UIGradient', {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.55),
+                NumberSequenceKeypoint.new(1, 1),
+            });
+            Rotation = -90;
+            Parent = Glow;
+        });
+
+        Library:AddToRegistry(Glow, { BackgroundColor3 = 'AccentColor'; });
+
+        local Underline = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0.5, 1);
+            BackgroundColor3 = Library.AccentColor;
+            BorderSizePixel = 0;
+            Position = UDim2.new(0.5, 0, 1, 0);
+            Size = UDim2.fromOffset(0, 2);
+            ZIndex = 6;
+            Parent = Frame;
+        });
+
+        Library:AddToRegistry(Underline, { BackgroundColor3 = 'AccentColor'; });
+
+        local CanvasRest = UDim2.new(0.5, 0, 0.5, -1);
+
+        local Canvas = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            BackgroundTransparency = 1;
+            Position = CanvasRest;
+            Size = UDim2.fromOffset(18, 18);
+            ZIndex = 6;
+            Parent = Frame;
+        });
+
         local function StateColor()
-            return Button.Active and Library.AccentColor or Library.FontColor;
+            if Button.Active then
+                return Library.AccentColor;
+            elseif Button.Hover then
+                return Library.FontColor;
+            end;
+
+            return Library.FontColor:Lerp(Library.MainColor, 0.4);
         end;
 
         local function Add(Part, Property)
@@ -1686,34 +1881,48 @@ function Module.Create(Library, Config)
                 Image = Image;
                 Position = UDim2.fromScale(0.5, 0.5);
                 Size = UDim2.fromOffset(18, 18);
-                ZIndex = 5;
+                ZIndex = 7;
                 Parent = Canvas;
             }), 'ImageColor3');
         else
             IconBuilders[Entry.Name](Canvas, Add);
         end;
 
-        function Button:SetActive(State)
-            Button.Active = (not not State);
-            Underline.Visible = Button.Active;
+        local function Refresh()
+            Library:Tween(Back, { BackgroundTransparency = Button.Active and 0.25 or (Button.Hover and 0.5 or 1); });
+            Library:Tween(Glow, { BackgroundTransparency = Button.Active and 0 or 1; });
+            Library:Tween(Underline, { Size = UDim2.fromOffset(Button.Active and 18 or (Button.Hover and 8 or 0), 2); });
 
             for _, Item in next, Button.Parts do
-                Item[1][Item[2]] = StateColor();
+                Library:Tween(Item[1], { [Item[2]] = StateColor(); });
             end;
         end;
 
-        local HoverInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+        function Button:SetActive(State)
+            Button.Active = (not not State);
+            Refresh();
+        end;
 
         Frame.MouseEnter:Connect(function()
-            TweenService:Create(Frame, HoverInfo, { BackgroundTransparency = 0; }):Play();
+            Button.Hover = true;
+            Refresh();
         end);
 
         Frame.MouseLeave:Connect(function()
-            TweenService:Create(Frame, HoverInfo, { BackgroundTransparency = 1; }):Play();
+            Button.Hover = false;
+            Refresh();
         end);
 
         Frame.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Canvas.Position = CanvasRest + UDim2.fromOffset(0, 1);
+
+                task.delay(0.08, function()
+                    if Canvas.Parent then
+                        Library:Tween(Canvas, { Position = CanvasRest; });
+                    end;
+                end);
+
                 Library:SafeCallback(Callback);
             end;
         end);
@@ -1722,6 +1931,8 @@ function Module.Create(Library, Config)
 
         Button.Frame = Frame;
         Shell.Buttons[Entry.Name] = Button;
+
+        Refresh();
 
         return Button;
     end;
@@ -1752,12 +1963,87 @@ function Module.Create(Library, Config)
         end;
     end;
 
+    -- < Showing and hiding the whole shell >
+
+    local TaskbarInfoIn = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+    local TaskbarInfoOut = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In);
+    local TaskbarToken = 0;
+
+    local function SetTaskbar(Show, Instant)
+        TaskbarToken = TaskbarToken + 1;
+
+        local Token = TaskbarToken;
+
+        if Show then
+            TaskbarGui.Enabled = true;
+
+            if Instant then
+                Holder.Position = ShownPosition;
+                Bar.GroupTransparency = 0;
+                Shadow.BackgroundTransparency = ShadowTransparency;
+            else
+                Library:Tween(Holder, { Position = ShownPosition; }, TaskbarInfoIn);
+                Library:Tween(Bar, { GroupTransparency = 0; }, TaskbarInfoIn);
+                Library:Tween(Shadow, { BackgroundTransparency = ShadowTransparency; }, TaskbarInfoIn);
+            end;
+        elseif Instant then
+            Holder.Position = HiddenPosition;
+            Bar.GroupTransparency = 1;
+            Shadow.BackgroundTransparency = 1;
+            TaskbarGui.Enabled = false;
+        else
+            Library:Tween(Holder, { Position = HiddenPosition; }, TaskbarInfoOut);
+            Library:Tween(Bar, { GroupTransparency = 1; }, TaskbarInfoOut);
+            Library:Tween(Shadow, { BackgroundTransparency = 1; }, TaskbarInfoOut);
+
+            task.delay(0.16, function()
+                if Token == TaskbarToken and not Shell.Destroyed then
+                    TaskbarGui.Enabled = false;
+                end;
+            end);
+        end;
+    end;
+
+    local Remembered = {};
+
+    -- Closing the main menu takes the taskbar and every open window with it, opening it brings back the same ones.
+    local function SyncWithMenu(State, Instant)
+        SetTaskbar(State and TaskbarUserVisible, Instant);
+
+        if State then
+            for Name, Window in next, Shell.Windows do
+                if Remembered[Name] then
+                    Window:Show();
+                end;
+            end;
+
+            Remembered = {};
+        else
+            for Name, Window in next, Shell.Windows do
+                if Window.Visible then
+                    Remembered[Name] = true;
+                    Window:Hide();
+                end;
+            end;
+        end;
+    end;
+
     local function OnMenuToggled(State)
         Shell.Buttons.UI:SetActive(State);
+
+        if HideWithMenu then
+            SyncWithMenu(State, false);
+        end;
     end;
 
     table.insert(Library.MenuListeners, OnMenuToggled);
     Shell.Buttons.UI:SetActive(Library.MenuOpen);
+
+    if HideWithMenu then
+        SyncWithMenu(Library.MenuOpen, true);
+    else
+        SetTaskbar(TaskbarUserVisible, true);
+    end;
 
     -- Optional hotkeys: Config.Hotkeys = { ESP = Enum.KeyCode.F1, Console = Enum.KeyCode.F2, ... }
     if type(Config.Hotkeys) == 'table' then
@@ -1769,7 +2055,7 @@ function Module.Create(Library, Config)
             for Name, KeyCode in next, Config.Hotkeys do
                 local Button = Shell.Buttons[Name];
 
-                if Button and Input.KeyCode == KeyCode then
+                if Button and Input.KeyCode == KeyCode and ((not HideWithMenu) or Library.MenuOpen or Name == 'UI') then
                     Library:SafeCallback(function()
                         for _, Entry in next, Entries do
                             if Entry.Name == Name then
@@ -1789,7 +2075,8 @@ function Module.Create(Library, Config)
     Shell.Taskbar = TaskbarGui;
 
     function Shell:SetTaskbarVisible(State)
-        TaskbarGui.Enabled = (not not State);
+        TaskbarUserVisible = (not not State);
+        SetTaskbar(TaskbarUserVisible and ((not HideWithMenu) or Library.MenuOpen), false);
     end;
 
     function Shell:ToggleWindow(Name)
