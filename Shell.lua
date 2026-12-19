@@ -11,6 +11,13 @@
 --
 -- Closing the main menu also hides the taskbar and every floating window (they come back with it).
 -- Pass HideWithMenu = false in the config table to keep the taskbar and windows on screen instead.
+--
+-- Watermark icon (last taskbar button, the arrow beside it opens the element list):
+--   Watermark = { Title = 'LinoriaLib demo'; Game = 'name override'; Build = 'Aftermath - Project Delta'; Enabled = true; Elements = { FPS = false; }; Takeover = true; }
+--   The ticked elements are joined with ' / ' in the fixed order Title / FPS / Ping / Game / Build, whichever was ticked first.
+--   While Takeover is on, Shell owns the watermark text, so outside Library:SetWatermark calls (the example's FPS loop) are ignored.
+--   Set Enabled = true if you only call Library:SetWatermarkVisibility after Shell.Create.
+-- TaskbarOffset = pixels between the top screen edge and the taskbar (default 10).
 
 local Players = game:GetService('Players');
 local RunService = game:GetService('RunService');
@@ -1543,21 +1550,238 @@ function Module.Create(Library, Config)
     TaskbarGui.ZIndexBehavior = Enum.ZIndexBehavior.Global;
     TaskbarGui.ResetOnSpawn = false;
     TaskbarGui.DisplayOrder = 10000;
+    TaskbarGui.IgnoreGuiInset = true; -- measure from the very top of the screen, not from under Roblox's top bar
     TaskbarGui.Enabled = false;
     TaskbarGui.Parent = CoreGui;
 
-    local ButtonSize, Gap, Pad, DividerGap = 34, 2, 6, 9;
+    local ButtonSize, Gap, Pad, DividerGap, ArrowWidth = 34, 2, 6, 9, 14;
+    local TopOffset = tonumber(Config.TaskbarOffset) or 10; -- pixels between the top screen edge and the taskbar
+
+    -- < Watermark >
+
+    local WatermarkConfig = type(Config.Watermark) == 'table' and Config.Watermark or {};
+
+    -- Pure: joins the ticked elements in the given order and skips empty values, so an unset Build leaves no stray separator.
+    local function ComposeWatermark(Order, Ticked, Values, Separator)
+        local Parts = {};
+
+        for _, Key in next, Order do
+            local Value = Values[Key];
+
+            if Ticked[Key] and Value ~= nil and Value ~= '' then
+                table.insert(Parts, Value);
+            end;
+        end;
+
+        return table.concat(Parts, Separator);
+    end;
+
+    local Watermark = {
+        Order = { 'Title', 'FPS', 'Ping', 'Game', 'Build' };
+        Labels = { Title = 'Title'; FPS = 'FPS'; Ping = 'Ping'; Game = 'Game name'; Build = 'Build'; };
+        Separator = ' / ';
+        Ticked = { Title = true; FPS = true; Ping = true; Game = true; Build = true; };
+        Text = {
+            Title = tostring(WatermarkConfig.Title or 'LinoriaLib demo');
+            Game = tostring(WatermarkConfig.Game or game.Name);
+            Build = tostring(WatermarkConfig.Build or '');
+        };
+        Measured = {}; -- FPS and Ping stay nil until measured, they are shown as '--' and never as 0
+        Enabled = false;
+        LastText = nil;
+        DropdownOpen = false;
+        OnChanged = nil;
+        OnElementsChanged = nil;
+        Available = type(Library.SetWatermark) == 'function'
+            and type(Library.SetWatermarkVisibility) == 'function'
+            and Library.Watermark ~= nil;
+    };
+
+    if type(WatermarkConfig.Elements) == 'table' then
+        for Key, Value in next, WatermarkConfig.Elements do
+            if Watermark.Ticked[Key] ~= nil then
+                Watermark.Ticked[Key] = (not not Value);
+            end;
+        end;
+    end;
+
+    if Watermark.Available then
+        if type(WatermarkConfig.Enabled) == 'boolean' then
+            Watermark.Enabled = WatermarkConfig.Enabled;
+        else
+            Watermark.Enabled = Library.Watermark.Visible == true;
+        end;
+    end;
+
+    local OriginalSetWatermark = Library.SetWatermark;
+    local function BlockedSetWatermark() end;
+
+    if Watermark.Available and WatermarkConfig.Takeover ~= false then
+        Library.SetWatermark = BlockedSetWatermark;
+
+        table.insert(Shell.Cleanups, function()
+            if Library.SetWatermark == BlockedSetWatermark then
+                Library.SetWatermark = OriginalSetWatermark;
+            end;
+        end);
+    end;
+
+    local function WatermarkReport(Message)
+        if Console then
+            Console:Log(Message, 'error');
+        end;
+    end;
+
+    function Watermark:Values()
+        local Measured = Watermark.Measured;
+
+        return {
+            Title = Watermark.Text.Title;
+            FPS = Measured.FPS and (math.floor(Measured.FPS + 0.5) .. ' fps') or '-- fps';
+            Ping = Measured.Ping and (math.floor(Measured.Ping + 0.5) .. ' ms') or '-- ms';
+            Game = Watermark.Text.Game;
+            Build = Watermark.Text.Build;
+        };
+    end;
+
+    function Watermark:Apply()
+        if not (Watermark.Available and Watermark.Enabled) then
+            return;
+        end;
+
+        local Text = ComposeWatermark(Watermark.Order, Watermark.Ticked, Watermark:Values(), Watermark.Separator);
+
+        if Text == '' then
+            Watermark.LastText = nil;
+            Library:SetWatermarkVisibility(false);
+            return;
+        end;
+
+        if Text ~= Watermark.LastText then
+            OriginalSetWatermark(Library, Text);
+            Watermark.LastText = Text;
+        end;
+
+        if not Library.Watermark.Visible then
+            Library:SetWatermarkVisibility(true);
+        end;
+    end;
+
+    function Watermark:SetEnabled(State)
+        if not Watermark.Available then
+            WatermarkReport('Watermark unavailable: the library needs Library.Watermark, Library:SetWatermark and Library:SetWatermarkVisibility.');
+            return;
+        end;
+
+        Watermark.Enabled = (not not State);
+        Watermark.LastText = nil;
+
+        if Watermark.Enabled then
+            Watermark:Apply();
+        else
+            Library:SetWatermarkVisibility(false);
+        end;
+
+        if Watermark.OnChanged then
+            Watermark.OnChanged(Watermark.Enabled);
+        end;
+    end;
+
+    function Watermark:Toggle()
+        Watermark:SetEnabled(not Watermark.Enabled);
+    end;
+
+    function Watermark:SetTicked(Key, State)
+        if Watermark.Ticked[Key] == nil then
+            WatermarkReport('Watermark: unknown element ' .. tostring(Key));
+            return;
+        end;
+
+        Watermark.Ticked[Key] = (not not State);
+        Watermark.LastText = nil;
+        Watermark:Apply();
+
+        if Watermark.OnElementsChanged then
+            Watermark.OnElementsChanged();
+        end;
+    end;
+
+    -- Key is 'Title', 'Game' or 'Build'
+    function Watermark:SetText(Key, Text)
+        if Watermark.Text[Key] == nil then
+            WatermarkReport('Watermark: SetText key must be Title, Game or Build, got ' .. tostring(Key));
+            return;
+        end;
+
+        Watermark.Text[Key] = tostring(Text or '');
+        Watermark.LastText = nil;
+        Watermark:Apply();
+
+        if Watermark.OnElementsChanged then
+            Watermark.OnElementsChanged();
+        end;
+    end;
+
+    do
+        local FrameCount, WindowStart = 0, os.clock();
+        local WarnedOnce = false;
+
+        Track(RunService.RenderStepped:Connect(function()
+            FrameCount = FrameCount + 1;
+
+            local Now = os.clock();
+            local Elapsed = Now - WindowStart;
+
+            if Elapsed < 1 then
+                return;
+            end;
+
+            Watermark.Measured.FPS = FrameCount / Elapsed;
+            FrameCount = 0;
+            WindowStart = Now;
+
+            -- same stat the LinoriaLib example reads; stays nil (shown as '--') when it is missing
+            local Ok, Value = pcall(function()
+                return game:GetService('Stats').Network.ServerStatsItem['Data Ping']:GetValue();
+            end);
+
+            Watermark.Measured.Ping = (Ok and type(Value) == 'number' and Value == Value) and Value or nil;
+
+            local ApplyOk, Err = pcall(Watermark.Apply, Watermark);
+
+            if not ApplyOk and not WarnedOnce then
+                WarnedOnce = true;
+                WatermarkReport('Watermark: ' .. tostring(Err));
+            end;
+        end));
+    end;
+
     local Entries = {
         { Name = 'UI'; Tip = 'Menu'; };
         { Name = 'ESP'; Tip = 'ESP preview'; Window = Shell.Windows.ESPPreview; };
         { Name = 'Config'; Tip = 'Config'; Window = Shell.Windows.Config; };
         { Name = 'Console'; Tip = 'Console'; Window = Shell.Windows.Console; };
         { Name = 'Players'; Tip = 'Player list'; Window = Shell.Windows.PlayerList; };
+        {
+            Name = 'Watermark';
+            Tip = 'Watermark';
+            Arrow = true;
+            Action = function() Watermark:Toggle(); end;
+            OnArrow = function() Watermark:ToggleDropdown(); end;
+        };
     };
+
+    local function SlotWidth(Index)
+        return ButtonSize + (Entries[Index].Arrow and ArrowWidth or 0);
+    end;
 
     -- the menu button sits apart from the window buttons, with a divider in the gap
     local function SlotX(Index)
-        local X = Pad + (Index - 1) * (ButtonSize + Gap);
+        local X = Pad;
+
+        for Idx = 1, Index - 1 do
+            X = X + SlotWidth(Idx) + Gap;
+        end;
 
         if Index > 1 then
             X = X + DividerGap;
@@ -1566,11 +1790,11 @@ function Module.Create(Library, Config)
         return X;
     end;
 
-    local BarWidth = SlotX(#Entries) + ButtonSize + Pad + 2;
+    local BarWidth = SlotX(#Entries) + SlotWidth(#Entries) + Pad + 2;
     local BarHeight = Pad * 2 + ButtonSize + 4;
 
-    local ShownPosition = UDim2.new(0.5, 0, 0, 10);
-    local HiddenPosition = UDim2.new(0.5, 0, 0, -18);
+    local ShownPosition = UDim2.new(0.5, 0, 0, TopOffset);
+    local HiddenPosition = UDim2.new(0.5, 0, 0, TopOffset - 28);
     local ShadowTransparency = 0.6;
 
     local Holder = Library:Create('Frame', {
@@ -1775,6 +1999,14 @@ function Module.Create(Library, Config)
             Block(Canvas, Add, 5, 8, 8, 2);
             Block(Canvas, Add, 3, 10, 12, 7);
         end;
+
+        -- label strip with text bars
+        Watermark = function(Canvas, Add)
+            Outline(Canvas, Add, 1, 4, 16, 10, 1);
+            Block(Canvas, Add, 3, 6, 7, 2);
+            Block(Canvas, Add, 11, 6, 4, 2, 0.5);
+            Block(Canvas, Add, 3, 10, 12, 2, 0.5);
+        end;
     };
 
     local function MakeTaskbarButton(Index, Entry, Callback)
@@ -1927,6 +2159,110 @@ function Module.Create(Library, Config)
             end;
         end);
 
+        if Entry.Arrow then
+            local ArrowFrame = Library:Create('Frame', {
+                BackgroundTransparency = 1;
+                BorderSizePixel = 0;
+                Position = UDim2.fromOffset(SlotX(Index) + ButtonSize, Pad + 1);
+                Size = UDim2.fromOffset(ArrowWidth, ButtonSize);
+                ZIndex = 4;
+                Parent = BarInner;
+            });
+
+            local ArrowBack = Library:Create('Frame', {
+                BackgroundColor3 = Library.BackgroundColor;
+                BackgroundTransparency = 1;
+                BorderColor3 = Library.OutlineColor;
+                BorderMode = Enum.BorderMode.Inset;
+                Size = UDim2.fromScale(1, 1);
+                ZIndex = 4;
+                Parent = ArrowFrame;
+            });
+
+            Library:Create('UIGradient', {
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+                    ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
+                });
+                Rotation = 90;
+                Parent = ArrowBack;
+            });
+
+            Library:AddToRegistry(ArrowBack, {
+                BackgroundColor3 = 'BackgroundColor';
+                BorderColor3 = 'OutlineColor';
+            });
+
+            -- down-pointing triangle from five 1px rows (9, 7, 5, 3, 1 wide), sharp at any DPI
+            local ArrowCanvas = Library:Create('Frame', {
+                AnchorPoint = Vector2.new(0.5, 0.5);
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0.5, 0, 0.5, -1);
+                Size = UDim2.fromOffset(9, 5);
+                ZIndex = 6;
+                Parent = ArrowFrame;
+            });
+
+            local function ArrowColor()
+                if Button.ArrowOpen then
+                    return Library.AccentColor;
+                elseif Button.ArrowHover then
+                    return Library.FontColor;
+                end;
+
+                return Library.FontColor:Lerp(Library.MainColor, 0.4);
+            end;
+
+            local ArrowParts = {};
+
+            for Row = 0, 4 do
+                local Part = Library:Create('Frame', {
+                    BackgroundColor3 = ArrowColor();
+                    BorderSizePixel = 0;
+                    Position = UDim2.fromOffset(Row, Row);
+                    Size = UDim2.fromOffset(9 - Row * 2, 1);
+                    ZIndex = 7;
+                    Parent = ArrowCanvas;
+                });
+
+                Library:AddToRegistry(Part, { BackgroundColor3 = ArrowColor; });
+                table.insert(ArrowParts, Part);
+            end;
+
+            local function ArrowRefresh()
+                Library:Tween(ArrowBack, { BackgroundTransparency = Button.ArrowOpen and 0.25 or (Button.ArrowHover and 0.5 or 1); });
+
+                for _, Part in next, ArrowParts do
+                    Library:Tween(Part, { BackgroundColor3 = ArrowColor(); });
+                end;
+            end;
+
+            function Button:SetOpen(State)
+                Button.ArrowOpen = (not not State);
+                ArrowRefresh();
+            end;
+
+            ArrowFrame.MouseEnter:Connect(function()
+                Button.ArrowHover = true;
+                ArrowRefresh();
+            end);
+
+            ArrowFrame.MouseLeave:Connect(function()
+                Button.ArrowHover = false;
+                ArrowRefresh();
+            end);
+
+            ArrowFrame.InputBegan:Connect(function(Input)
+                if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    Library:SafeCallback(Entry.OnArrow);
+                end;
+            end);
+
+            Library:AddToolTip('Watermark elements', ArrowFrame);
+
+            Button.ArrowFrame = ArrowFrame;
+        end;
+
         Library:AddToolTip(Entry.Tip, Frame);
 
         Button.Frame = Frame;
@@ -1949,7 +2285,9 @@ function Module.Create(Library, Config)
         local Window = Entry.Window;
 
         local Button = MakeTaskbarButton(Index, Entry, function()
-            if Window then
+            if Entry.Action then
+                Entry.Action();
+            elseif Window then
                 Window:Toggle();
             else
                 ToggleMenu();
@@ -1961,6 +2299,187 @@ function Module.Create(Library, Config)
                 Button:SetActive(State);
             end;
         end;
+
+        if Entry.Name == 'Watermark' then
+            Watermark.OnChanged = function(State)
+                Button:SetActive(State);
+            end;
+
+            Button:SetActive(Watermark.Enabled);
+        end;
+    end;
+
+    -- < Watermark dropdown >
+    -- Opens from the arrow beside the watermark icon. Each row ticks one element, the text always follows the fixed order.
+
+    local DropdownRowHeight, DropdownWidth = 22, 150;
+
+    -- Full-screen click catcher under the dropdown, so a click anywhere else closes it without any mouse-coordinate math.
+    local DropdownCatcher = Library:Create('TextButton', {
+        AutoButtonColor = false;
+        BackgroundTransparency = 1;
+        Size = UDim2.fromScale(1, 1);
+        Text = '';
+        Visible = false;
+        ZIndex = 20;
+        Parent = TaskbarGui;
+    });
+
+    local Dropdown = Library:Create('Frame', {
+        Active = true;
+        AnchorPoint = Vector2.new(1, 0);
+        BackgroundColor3 = Color3.new(0, 0, 0);
+        BorderColor3 = Color3.new(0, 0, 0);
+        Position = UDim2.new(1, 0, 1, 3);
+        Size = UDim2.fromOffset(DropdownWidth, 6 + #Watermark.Order * DropdownRowHeight);
+        Visible = false;
+        ZIndex = 21;
+        Parent = Holder;
+    });
+
+    local DropdownInner = Library:Create('Frame', {
+        Active = true;
+        BackgroundColor3 = Library.MainColor;
+        BorderColor3 = Library.OutlineColor;
+        BorderMode = Enum.BorderMode.Inset;
+        Size = UDim2.new(1, 0, 1, 0);
+        ZIndex = 22;
+        Parent = Dropdown;
+    });
+
+    Library:AddToRegistry(Dropdown, { BorderColor3 = 'Black'; });
+
+    Library:AddToRegistry(DropdownInner, {
+        BackgroundColor3 = 'MainColor';
+        BorderColor3 = 'OutlineColor';
+    });
+
+    local DropdownLine = Library:Create('Frame', {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Size = UDim2.new(1, 0, 0, 2);
+        ZIndex = 23;
+        Parent = DropdownInner;
+    });
+
+    Library:AddToRegistry(DropdownLine, { BackgroundColor3 = 'AccentColor'; });
+
+    local DropdownRows = {};
+
+    for Index, Key in next, Watermark.Order do
+        local Row = Library:Create('Frame', {
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(0, 4 + (Index - 1) * DropdownRowHeight);
+            Size = UDim2.new(1, 0, 0, DropdownRowHeight);
+            ZIndex = 23;
+            Parent = DropdownInner;
+        });
+
+        local CheckOuter = Library:Create('Frame', {
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Color3.new(0, 0, 0);
+            Position = UDim2.new(0, 8, 0.5, -6);
+            Size = UDim2.fromOffset(12, 12);
+            ZIndex = 24;
+            Parent = Row;
+        });
+
+        local CheckInner = Library:Create('Frame', {
+            BackgroundColor3 = Library.MainColor;
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.new(1, 0, 1, 0);
+            ZIndex = 25;
+            Parent = CheckOuter;
+        });
+
+        local CheckFill = Library:Create('Frame', {
+            BackgroundColor3 = Library.AccentColor;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(2, 2);
+            Size = UDim2.new(1, -4, 1, -4);
+            Visible = false;
+            ZIndex = 26;
+            Parent = CheckInner;
+        });
+
+        Library:AddToRegistry(CheckOuter, { BorderColor3 = 'Black'; });
+
+        Library:AddToRegistry(CheckInner, {
+            BackgroundColor3 = 'MainColor';
+            BorderColor3 = 'OutlineColor';
+        });
+
+        Library:AddToRegistry(CheckFill, { BackgroundColor3 = 'AccentColor'; });
+
+        Library:OnHighlight(Row, CheckOuter,
+            { BorderColor3 = 'AccentColor' },
+            { BorderColor3 = 'Black' }
+        );
+
+        local Label = Library:CreateLabel({
+            Position = UDim2.fromOffset(28, 0);
+            Size = UDim2.new(1, -34, 1, 0);
+            Text = Watermark.Labels[Key];
+            TextSize = 14;
+            TextXAlignment = Enum.TextXAlignment.Left;
+            ZIndex = 24;
+            Parent = Row;
+        });
+
+        Row.InputBegan:Connect(function(Input)
+            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                Watermark:SetTicked(Key, not Watermark.Ticked[Key]);
+            end;
+        end);
+
+        DropdownRows[Key] = { Fill = CheckFill; Label = Label; };
+    end;
+
+    local function RefreshDropdown()
+        for Key, Row in next, DropdownRows do
+            Row.Fill.Visible = Watermark.Ticked[Key] == true;
+
+            if Key == 'Build' and Watermark.Text.Build == '' then
+                Row.Label.Text = 'Build (not set)';
+            else
+                Row.Label.Text = Watermark.Labels[Key];
+            end;
+        end;
+    end;
+
+    function Watermark:SetDropdownOpen(State)
+        State = (not not State);
+
+        Watermark.DropdownOpen = State;
+        Dropdown.Visible = State;
+        DropdownCatcher.Visible = State;
+
+        local Button = Shell.Buttons.Watermark;
+
+        if Button and Button.SetOpen then
+            Button:SetOpen(State);
+        end;
+    end;
+
+    function Watermark:ToggleDropdown()
+        Watermark:SetDropdownOpen(not Watermark.DropdownOpen);
+    end;
+
+    DropdownCatcher.Activated:Connect(function()
+        Watermark:SetDropdownOpen(false);
+    end);
+
+    Watermark.OnElementsChanged = RefreshDropdown;
+    RefreshDropdown();
+
+    Shell.Watermark = Watermark;
+
+    if Watermark.Available then
+        Watermark:Apply();
+    elseif Console then
+        Console:Log('Watermark icon inactive: the library needs Library.Watermark, Library:SetWatermark and Library:SetWatermarkVisibility.', 'warn');
     end;
 
     -- < Showing and hiding the whole shell >
@@ -1973,6 +2492,10 @@ function Module.Create(Library, Config)
         TaskbarToken = TaskbarToken + 1;
 
         local Token = TaskbarToken;
+
+        if not Show then
+            Watermark:SetDropdownOpen(false);
+        end;
 
         if Show then
             TaskbarGui.Enabled = true;
@@ -2055,11 +2578,13 @@ function Module.Create(Library, Config)
             for Name, KeyCode in next, Config.Hotkeys do
                 local Button = Shell.Buttons[Name];
 
-                if Button and Input.KeyCode == KeyCode and ((not HideWithMenu) or Library.MenuOpen or Name == 'UI') then
+                if Button and Input.KeyCode == KeyCode and ((not HideWithMenu) or Library.MenuOpen or Name == 'UI' or Name == 'Watermark') then
                     Library:SafeCallback(function()
                         for _, Entry in next, Entries do
                             if Entry.Name == Name then
-                                if Entry.Window then
+                                if Entry.Action then
+                                    Entry.Action();
+                                elseif Entry.Window then
                                     Entry.Window:Toggle();
                                 else
                                     ToggleMenu();
