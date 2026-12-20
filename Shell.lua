@@ -1953,8 +1953,6 @@ function Module.Create(Library, Config)
         LastText = nil;
         PanelOpen = false;
         Animate = false;
-        Letters = {};
-        LetterToken = 0;
         OnChanged = nil;
         OnElementsChanged = nil;
         Available = type(Library.SetWatermark) == 'function'
@@ -2025,10 +2023,6 @@ function Module.Create(Library, Config)
         if Text ~= Watermark.LastText then
             OriginalSetWatermark(Library, Text);
             Watermark.LastText = Text;
-
-            if Watermark.Animate then
-                Watermark:RebuildLetters(Text);
-            end;
         end;
 
         if not Library.Watermark.Visible then
@@ -2095,14 +2089,140 @@ function Module.Create(Library, Config)
         end;
     end;
 
-    -- < Watermark wave animation >
-    -- Library.WatermarkText is one TextLabel, so a wave needs one label per character. While Animate is on the original
-    -- label is hidden and the letters bob on a sine wave; turning it off destroys the letters and shows the label again.
+    -- < Wave text (watermark and window title) >
+    -- A TextLabel is one string, so a wave needs one label per character. While a wave is active its source label is hidden
+    -- and the letters take over: each one bobs WaveHeight pixels and blends FontColor -> AccentColor on the same sine wave,
+    -- which is the gradient sweeping through the text. Letters follow the source label's Text, so nothing else has to notify them.
+    -- WaveSpeed is radians per second (the Watermark panel slider) and is shared by every wave.
 
-    -- WaveHeight: pixels of vertical bob. WaveSpeed: radians per second (the panel slider). WaveStep: radians between neighbouring letters.
-    -- Every letter also blends FontColor -> AccentColor on the same wave, which is the gradient that sweeps through the text.
     local WaveHeight, WaveSpeed, WaveStep = 2, 4, 0.55;
     local WavePhase = 0;
+    local Waves = {};
+    local GlyphWidths = {};
+    local SentinelWidth = nil;
+
+    -- width of one character, measured once and cached (the UI font is fixed-width, so context does not change it)
+    local function GlyphWidth(Char)
+        local Cached = GlyphWidths[Char];
+
+        if Cached then
+            return Cached;
+        end;
+
+        SentinelWidth = SentinelWidth or (Library:GetTextBounds('|', Library.Font, 14));
+
+        local Width = (Library:GetTextBounds(Char .. '|', Library.Font, 14)) - SentinelWidth;
+        GlyphWidths[Char] = Width;
+
+        return Width;
+    end;
+
+    local function DropLetter(Letter)
+        if Library.RegistryMap and Library.RegistryMap[Letter.Label] then
+            Library:RemoveFromRegistry(Letter.Label);
+        end;
+
+        Letter.Label:Destroy();
+    end;
+
+    local function NewWave(Source)
+        local Wave = { Source = Source; Letters = {}; Active = false; Busy = false; Text = nil; };
+
+        function Wave:Clear()
+            for _, Letter in next, Wave.Letters do
+                DropLetter(Letter);
+            end;
+
+            Wave.Letters = {};
+        end;
+
+        -- builds or updates the letters in place; the first call for a new character may yield while it is measured
+        function Wave:Sync(Text)
+            local Host = Source.Parent;
+
+            if not Host then
+                return;
+            end;
+
+            local Characters = {};
+
+            for Char in string.gmatch(Text, utf8.charpattern) do
+                table.insert(Characters, Char);
+            end;
+
+            local Offsets, Run = {}, 0;
+
+            for Index, Char in next, Characters do
+                Offsets[Index] = Run;
+                Run = Run + GlyphWidth(Char);
+            end;
+
+            if not Wave.Active or Source.Parent == nil then
+                return;
+            end;
+
+            for Index, Char in next, Characters do
+                local Letter = Wave.Letters[Index];
+
+                if Char == ' ' then
+                    if Letter then
+                        DropLetter(Letter);
+                        Wave.Letters[Index] = nil;
+                    end;
+                else
+                    if not Letter then
+                        Letter = {
+                            Index = Index;
+                            Label = Library:CreateLabel({
+                                Size = UDim2.new(0, 24, Source.Size.Y.Scale, Source.Size.Y.Offset);
+                                TextSize = Source.TextSize;
+                                TextXAlignment = Enum.TextXAlignment.Left;
+                                ZIndex = Source.ZIndex;
+                                Parent = Host;
+                            });
+                        };
+
+                        Wave.Letters[Index] = Letter;
+                    end;
+
+                    Letter.Label.Text = Char;
+                    Letter.X = Source.Position.X.Offset + Offsets[Index];
+                    Letter.Y = Source.Position.Y.Offset;
+                    Letter.Label.Position = UDim2.fromOffset(Letter.X, Letter.Y);
+                end;
+            end;
+
+            for Index, Letter in next, Wave.Letters do
+                if Index > #Characters then
+                    DropLetter(Letter);
+                    Wave.Letters[Index] = nil;
+                end;
+            end;
+
+            Source.Visible = false;
+        end;
+
+        function Wave:SetActive(State)
+            State = (not not State);
+
+            if Wave.Active == State then
+                return;
+            end;
+
+            Wave.Active = State;
+            Wave.Text = nil; -- forces a sync on the next frame
+
+            if State then
+                Waves[Wave] = true;
+            else
+                Waves[Wave] = nil;
+                Wave:Clear();
+                Source.Visible = true;
+            end;
+        end;
+
+        return Wave;
+    end;
 
     function Watermark:SetWaveSpeed(Value)
         if type(Value) == 'number' and Value == Value then
@@ -2110,96 +2230,8 @@ function Module.Create(Library, Config)
         end;
     end;
 
-    local function ClearLetters()
-        for _, Letter in next, Watermark.Letters do
-            if Library.RegistryMap and Library.RegistryMap[Letter.Label] then
-                Library:RemoveFromRegistry(Letter.Label);
-            end;
-
-            Letter.Label:Destroy();
-        end;
-
-        Watermark.Letters = {};
-    end;
-
-    function Watermark:RebuildLetters(Text)
-        Watermark.LetterToken = Watermark.LetterToken + 1;
-
-        local Token = Watermark.LetterToken;
-        local Host = Library.WatermarkText and Library.WatermarkText.Parent;
-
-        if not Host then
-            return;
-        end;
-
-        local Characters = {};
-
-        for Char in string.gmatch(Text, utf8.charpattern) do
-            table.insert(Characters, Char);
-        end;
-
-        -- x of each letter = width of everything before it; the sentinel keeps trailing spaces from being measured as zero
-        local Sentinel = '|';
-        local SentinelWidth = (Library:GetTextBounds(Sentinel, Library.Font, 14));
-        local Offsets, Prefix = {}, '';
-
-        for Index, Char in next, Characters do
-            Offsets[Index] = (Library:GetTextBounds(Prefix .. Sentinel, Library.Font, 14)) - SentinelWidth;
-            Prefix = Prefix .. Char;
-        end;
-
-        -- measuring can yield: stop if the animation was switched off or a newer text replaced this one
-        if Token ~= Watermark.LetterToken or not Watermark.Animate or Host.Parent == nil then
-            return;
-        end;
-
-        ClearLetters();
-
-        for Index, Char in next, Characters do
-            if Char ~= ' ' then
-                local X = 5 + Offsets[Index];
-
-                local Label = Library:CreateLabel({
-                    Position = UDim2.fromOffset(X, 0);
-                    Size = UDim2.new(0, 24, 1, 0);
-                    Text = Char;
-                    TextSize = 14;
-                    TextXAlignment = Enum.TextXAlignment.Left;
-                    ZIndex = 203;
-                    Parent = Host;
-                });
-
-                table.insert(Watermark.Letters, { Label = Label; X = X; Index = Index; });
-            end;
-        end;
-
-        Library.WatermarkText.Visible = false;
-    end;
-
-    function Watermark:SetAnimate(State)
-        State = (not not State);
-
-        if Watermark.Animate == State then
-            return;
-        end;
-
-        Watermark.Animate = State;
-        Watermark.LetterToken = Watermark.LetterToken + 1;
-
-        if State then
-            Watermark.LastText = nil;
-            Watermark:Apply();
-        else
-            ClearLetters();
-
-            if Library.WatermarkText then
-                Library.WatermarkText.Visible = true;
-            end;
-        end;
-    end;
-
     Track(RunService.RenderStepped:Connect(function(DeltaTime)
-        if not Watermark.Animate then
+        if next(Waves) == nil then
             return;
         end;
 
@@ -2208,24 +2240,87 @@ function Module.Create(Library, Config)
 
         local From, To = Library.FontColor, Library.AccentColor;
 
-        for _, Letter in next, Watermark.Letters do
-            local Wave = math.sin(WavePhase - Letter.Index * WaveStep);
-            Letter.Label.Position = UDim2.fromOffset(Letter.X, math.floor(Wave * WaveHeight + 0.5));
-            Letter.Label.TextColor3 = From:Lerp(To, (Wave + 1) / 2);
+        for Wave in next, Waves do
+            local Current = Wave.Source.Text;
+
+            if Current ~= Wave.Text and not Wave.Busy then
+                Wave.Text = Current;
+                Wave.Busy = true;
+
+                local Ok, Err = pcall(Wave.Sync, Wave, Current);
+
+                Wave.Busy = false;
+
+                if not Ok then
+                    WatermarkReport('Wave text: ' .. tostring(Err));
+                end;
+            end;
+
+            for _, Letter in next, Wave.Letters do
+                local Phase = math.sin(WavePhase - Letter.Index * WaveStep);
+
+                Letter.Label.Position = UDim2.fromOffset(Letter.X, Letter.Y + math.floor(Phase * WaveHeight + 0.5));
+                Letter.Label.TextColor3 = From:Lerp(To, (Phase + 1) / 2);
+            end;
         end;
     end));
 
+    local WatermarkWave = Library.WatermarkText and NewWave(Library.WatermarkText) or nil;
+    local TitleWave = nil;
+
+    function Watermark:SetAnimate(State)
+        Watermark.Animate = (not not State);
+
+        if WatermarkWave then
+            WatermarkWave:SetActive(Watermark.Animate);
+        end;
+    end;
+
+    -- Animates the main window's title. Needs Config.Window (the object returned by Library:CreateWindow) and the
+    -- patched library, which exposes the title label as Window.TitleLabel.
+    function Shell:SetTitleAnimate(State)
+        if not TitleWave then
+            local Window = Config.Window;
+            local Label = type(Window) == 'table' and Window.TitleLabel or nil;
+
+            if typeof(Label) ~= 'Instance' then
+                Console:Log('Animate title: pass Window = <result of Library:CreateWindow> to Shell.Create and use the patched LibraryNew.lua (Window.TitleLabel).', 'warn');
+                return false;
+            end;
+
+            TitleWave = NewWave(Label);
+        end;
+
+        TitleWave:SetActive(State);
+
+        return true;
+    end;
+
     table.insert(Shell.Cleanups, function()
         Watermark.Animate = false;
-        ClearLetters();
+        Waves = {};
 
-        if Library.WatermarkText then
+        if WatermarkWave then
+            WatermarkWave.Active = false;
+            WatermarkWave:Clear();
             Library.WatermarkText.Visible = true;
+        end;
+
+        if TitleWave then
+            TitleWave.Active = false;
+            TitleWave:Clear();
+            TitleWave.Source.Visible = true;
         end;
     end);
 
+    -- FPS and ping refresh every UpdateInterval seconds (default 0.1, Watermark = { UpdateInterval = 0.05 } to change it).
+    -- FPS is the frames counted in that window, lightly smoothed so the number does not flicker; ping is read from the same
+    -- Stats item as before, so it can only move as fast as Roblox refreshes that stat.
     do
+        local Interval = math.max(0.016, tonumber(WatermarkConfig.UpdateInterval) or 0.1);
         local FrameCount, WindowStart = 0, os.clock();
+        local Smoothed = nil;
+        local Applying = false;
         local WarnedOnce = false;
 
         Track(RunService.RenderStepped:Connect(function()
@@ -2234,22 +2329,33 @@ function Module.Create(Library, Config)
             local Now = os.clock();
             local Elapsed = Now - WindowStart;
 
-            if Elapsed < 1 then
+            if Elapsed < Interval then
                 return;
             end;
 
-            Watermark.Measured.FPS = FrameCount / Elapsed;
+            local Instant = FrameCount / Elapsed;
+            Smoothed = Smoothed and (Smoothed + (Instant - Smoothed) * 0.3) or Instant;
+
+            Watermark.Measured.FPS = Smoothed;
             FrameCount = 0;
             WindowStart = Now;
 
-            -- same stat the LinoriaLib example reads; stays nil (shown as '--') when it is missing
             local Ok, Value = pcall(function()
                 return game:GetService('Stats').Network.ServerStatsItem['Data Ping']:GetValue();
             end);
 
             Watermark.Measured.Ping = (Ok and type(Value) == 'number' and Value == Value) and Value or nil;
 
+            -- measuring a new text can yield, so never start a second apply while one is still running
+            if Applying then
+                return;
+            end;
+
+            Applying = true;
+
             local ApplyOk, Err = pcall(Watermark.Apply, Watermark);
+
+            Applying = false;
 
             if not ApplyOk and not WarnedOnce then
                 WarnedOnce = true;
@@ -3260,3 +3366,4 @@ function Module.Create(Library, Config)
 end;
 
 return Module;
+ 
