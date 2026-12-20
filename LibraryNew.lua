@@ -4102,6 +4102,8 @@ function Library:CreateWindow(...)
         Parent = Inner;
     });
 
+    Window.TitleLabel = WindowLabel; -- lets Shell animate the main window title
+
     local MainSectionOuter = Library:Create('Frame', {
         BackgroundColor3 = Library.BackgroundColor;
         BorderColor3 = Library.OutlineColor;
@@ -4831,3 +4833,4 @@ Players.PlayerRemoving:Connect(OnPlayerChange);
 
 getgenv().Library = Library
 return Library
+ 
