@@ -2345,7 +2345,6 @@ function Module.Create(Library, Config)
             IconPill(Canvas, Add, 12, 9, 3, 1.4, 0.45);
         end;
 
-        -- terminal / console
         Console = function(Canvas, Add)
             IconRing(Canvas, Add, 1, 2, 18, 16, 3, 1.4);
             IconPill(Canvas, Add, 4, 7, 5, 1.4);
