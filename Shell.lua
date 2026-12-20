@@ -2099,7 +2099,16 @@ function Module.Create(Library, Config)
     -- Library.WatermarkText is one TextLabel, so a wave needs one label per character. While Animate is on the original
     -- label is hidden and the letters bob on a sine wave; turning it off destroys the letters and shows the label again.
 
-    local WaveHeight, WaveSpeed, WaveStep = 2, 4, 0.55; -- pixels, radians per second, radians between neighbouring letters
+    -- WaveHeight: pixels of vertical bob. WaveSpeed: radians per second (the panel slider). WaveStep: radians between neighbouring letters.
+    -- Every letter also blends FontColor -> AccentColor on the same wave, which is the gradient that sweeps through the text.
+    local WaveHeight, WaveSpeed, WaveStep = 2, 4, 0.55;
+    local WavePhase = 0;
+
+    function Watermark:SetWaveSpeed(Value)
+        if type(Value) == 'number' and Value == Value then
+            WaveSpeed = math.clamp(Value, 0, 30);
+        end;
+    end;
 
     local function ClearLetters()
         for _, Letter in next, Watermark.Letters do
@@ -2189,16 +2198,20 @@ function Module.Create(Library, Config)
         end;
     end;
 
-    Track(RunService.RenderStepped:Connect(function()
+    Track(RunService.RenderStepped:Connect(function(DeltaTime)
         if not Watermark.Animate then
             return;
         end;
 
-        local Time = os.clock() * WaveSpeed;
+        -- phase is accumulated, so moving the speed slider changes the pace without making the wave jump
+        WavePhase = (WavePhase + DeltaTime * WaveSpeed) % (math.pi * 2000);
+
+        local From, To = Library.FontColor, Library.AccentColor;
 
         for _, Letter in next, Watermark.Letters do
-            local Y = math.floor(math.sin(Time - Letter.Index * WaveStep) * WaveHeight + 0.5);
-            Letter.Label.Position = UDim2.fromOffset(Letter.X, Y);
+            local Wave = math.sin(WavePhase - Letter.Index * WaveStep);
+            Letter.Label.Position = UDim2.fromOffset(Letter.X, math.floor(Wave * WaveHeight + 0.5));
+            Letter.Label.TextColor3 = From:Lerp(To, (Wave + 1) / 2);
         end;
     end));
 
@@ -2858,6 +2871,17 @@ function Module.Create(Library, Config)
         Default = false;
         Callback = function(Value)
             Watermark:SetAnimate(Value);
+        end;
+    });
+
+    AnimationBox:AddSlider('ShellWatermarkSpeed', {
+        Text = 'Wave speed';
+        Default = 4;
+        Min = 0.5;
+        Max = 12;
+        Rounding = 1;
+        Callback = function(Value)
+            Watermark:SetWaveSpeed(Value);
         end;
     });
 
