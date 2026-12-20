@@ -13,7 +13,9 @@
 -- Pass HideWithMenu = false in the config table to keep the taskbar and windows on screen instead.
 --
 -- Watermark icon (last taskbar button, the arrow beside it opens the element list):
---   Watermark = { Title = 'LinoriaLib demo'; Game = 'name override'; Build = 'Aftermath - Project Delta'; Enabled = true; Elements = { FPS = false; }; Takeover = true; }
+--   Watermark = { Title = 'Moneyhax.net'; Game = 'name override'; Build = 'Project Delta'; Enabled = true; Elements = { FPS = false; }; Takeover = true; }
+--   Game defaults to the real experience name (MarketplaceService:GetProductInfo(game.PlaceId).Name), game.Name only if that lookup fails.
+--   The arrow beside the icon opens the Watermark panel (element toggles plus 'Animate watermark', which makes the text wave).
 --   The ticked elements are joined with ' / ' in the fixed order Title / FPS / Ping / Game / Build, whichever was ticked first.
 --   While Takeover is on, Shell owns the watermark text, so outside Library:SetWatermark calls (the example's FPS loop) are ignored.
 --   Set Enabled = true if you only call Library:SetWatermarkVisibility after Shell.Create.
@@ -80,9 +82,49 @@ function Module.Create(Library, Config)
         return (Sizes and Sizes[Name]) or UDim2.fromOffset(W, H);
     end;
 
-    local function WindowPosition(Name, X, Y)
+    local function WindowPosition(Name, Default)
         local Positions = Config.Positions;
-        return (Positions and Positions[Name]) or UDim2.fromOffset(X, Y);
+        return (Positions and Positions[Name]) or Default;
+    end;
+
+    -- Default layout, as in the reference screenshot: ESP preview left of the main menu with the console under it,
+    -- config and player list to the right of the menu, all tops aligned with the menu's top edge.
+    -- Placed from the screen centre (the main window is centred), clamped so a window never starts off screen.
+    -- Config.MainWindowSize = Vector2 of the main window (default 550x600, the library default).
+    local Layout = {};
+
+    do
+        local MainSize = Config.MainWindowSize or Vector2.new(550, 600);
+        local Gap = 8;
+        local Camera = workspace.CurrentCamera;
+        local Viewport = Camera and Camera.ViewportSize or Vector2.new(1920, 1080);
+
+        if Viewport.X < 100 then
+            Viewport = Vector2.new(1920, 1080);
+        end;
+
+        local function SizeXY(Name, W, H)
+            local Size = WindowSize(Name, W, H);
+            return (Size.X.Offset > 0) and Size.X.Offset or W, (Size.Y.Offset > 0) and Size.Y.Offset or H;
+        end;
+
+        local function At(DX, DY, W, FromTop)
+            local X = math.clamp(Viewport.X / 2 + DX, 0, math.max(0, Viewport.X - W));
+            return UDim2.new(0, X, FromTop and 0 or 0.5, DY);
+        end;
+
+        local EspW, EspH = SizeXY('ESPPreview', 300, 380);
+        local ConsoleW = SizeXY('Console', 460, 300);
+        local ConfigW = SizeXY('Config', 278, 440);
+        local PlayersW = SizeXY('PlayerList', 340, 400);
+
+        local HalfW, Top = MainSize.X / 2, -MainSize.Y / 2;
+
+        Layout.At = At;
+        Layout.ESPPreview = At(-HalfW - Gap - EspW, Top, EspW);
+        Layout.Console = At(-HalfW - Gap - ConsoleW, Top + EspH + Gap, ConsoleW);
+        Layout.Config = At(HalfW + Gap, Top, ConfigW);
+        Layout.PlayerList = At(HalfW + Gap + ConfigW + Gap, Top, PlayersW);
     end;
 
     local FriendColor = Color3.fromRGB(94, 224, 150);
@@ -241,7 +283,7 @@ function Module.Create(Library, Config)
             Title = 'Console';
             Id = 'Console';
             Size = WindowSize('Console', 460, 300);
-            Position = WindowPosition('Console', 175, 665);
+            Position = WindowPosition('Console', Layout.Console);
         });
 
         local Body = Window.Body;
@@ -458,7 +500,7 @@ function Module.Create(Library, Config)
             Title = 'ESP Preview';
             Id = 'ESPPreview';
             Size = WindowSize('ESPPreview', 300, 380);
-            Position = WindowPosition('ESPPreview', 745, 60);
+            Position = WindowPosition('ESPPreview', Layout.ESPPreview);
         });
 
         local Preview = {
@@ -1171,7 +1213,7 @@ function Module.Create(Library, Config)
             Size = WindowSize('Config', 278, 440);
             AutoSize = true; -- height follows the groupboxes, no empty space under the last button
             MaxHeight = Config.ConfigMaxHeight or 560;
-            Position = WindowPosition('Config', 1060, 60);
+            Position = WindowPosition('Config', Layout.Config);
         });
 
         local function Report(Message)
@@ -1219,7 +1261,7 @@ function Module.Create(Library, Config)
             Title = 'Player List';
             Id = 'PlayerList';
             Size = WindowSize('PlayerList', 340, 400);
-            Position = WindowPosition('PlayerList', 745, 435);
+            Position = WindowPosition('PlayerList', Layout.PlayerList);
         });
 
         local Body = Window.Body;
@@ -1902,14 +1944,17 @@ function Module.Create(Library, Config)
         Separator = ' / ';
         Ticked = { Title = true; FPS = true; Ping = true; Game = true; Build = true; };
         Text = {
-            Title = tostring(WatermarkConfig.Title or 'LinoriaLib demo');
-            Game = tostring(WatermarkConfig.Game or game.Name);
+            Title = tostring(WatermarkConfig.Title or 'Moneyhax.net');
+            Game = tostring(WatermarkConfig.Game or ''); -- filled with the real experience name right after creation
             Build = tostring(WatermarkConfig.Build or '');
         };
         Measured = {}; -- FPS and Ping stay nil until measured, they are shown as '--' and never as 0
         Enabled = false;
         LastText = nil;
-        DropdownOpen = false;
+        PanelOpen = false;
+        Animate = false;
+        Letters = {};
+        LetterToken = 0;
         OnChanged = nil;
         OnElementsChanged = nil;
         Available = type(Library.SetWatermark) == 'function'
@@ -1980,6 +2025,10 @@ function Module.Create(Library, Config)
         if Text ~= Watermark.LastText then
             OriginalSetWatermark(Library, Text);
             Watermark.LastText = Text;
+
+            if Watermark.Animate then
+                Watermark:RebuildLetters(Text);
+            end;
         end;
 
         if not Library.Watermark.Visible then
@@ -2017,6 +2066,10 @@ function Module.Create(Library, Config)
             return;
         end;
 
+        if Watermark.Ticked[Key] == (not not State) then
+            return;
+        end;
+
         Watermark.Ticked[Key] = (not not State);
         Watermark.LastText = nil;
         Watermark:Apply();
@@ -2041,6 +2094,122 @@ function Module.Create(Library, Config)
             Watermark.OnElementsChanged();
         end;
     end;
+
+    -- < Watermark wave animation >
+    -- Library.WatermarkText is one TextLabel, so a wave needs one label per character. While Animate is on the original
+    -- label is hidden and the letters bob on a sine wave; turning it off destroys the letters and shows the label again.
+
+    local WaveHeight, WaveSpeed, WaveStep = 2, 4, 0.55; -- pixels, radians per second, radians between neighbouring letters
+
+    local function ClearLetters()
+        for _, Letter in next, Watermark.Letters do
+            if Library.RegistryMap and Library.RegistryMap[Letter.Label] then
+                Library:RemoveFromRegistry(Letter.Label);
+            end;
+
+            Letter.Label:Destroy();
+        end;
+
+        Watermark.Letters = {};
+    end;
+
+    function Watermark:RebuildLetters(Text)
+        Watermark.LetterToken = Watermark.LetterToken + 1;
+
+        local Token = Watermark.LetterToken;
+        local Host = Library.WatermarkText and Library.WatermarkText.Parent;
+
+        if not Host then
+            return;
+        end;
+
+        local Characters = {};
+
+        for Char in string.gmatch(Text, utf8.charpattern) do
+            table.insert(Characters, Char);
+        end;
+
+        -- x of each letter = width of everything before it; the sentinel keeps trailing spaces from being measured as zero
+        local Sentinel = '|';
+        local SentinelWidth = (Library:GetTextBounds(Sentinel, Library.Font, 14));
+        local Offsets, Prefix = {}, '';
+
+        for Index, Char in next, Characters do
+            Offsets[Index] = (Library:GetTextBounds(Prefix .. Sentinel, Library.Font, 14)) - SentinelWidth;
+            Prefix = Prefix .. Char;
+        end;
+
+        -- measuring can yield: stop if the animation was switched off or a newer text replaced this one
+        if Token ~= Watermark.LetterToken or not Watermark.Animate or Host.Parent == nil then
+            return;
+        end;
+
+        ClearLetters();
+
+        for Index, Char in next, Characters do
+            if Char ~= ' ' then
+                local X = 5 + Offsets[Index];
+
+                local Label = Library:CreateLabel({
+                    Position = UDim2.fromOffset(X, 0);
+                    Size = UDim2.new(0, 24, 1, 0);
+                    Text = Char;
+                    TextSize = 14;
+                    TextXAlignment = Enum.TextXAlignment.Left;
+                    ZIndex = 203;
+                    Parent = Host;
+                });
+
+                table.insert(Watermark.Letters, { Label = Label; X = X; Index = Index; });
+            end;
+        end;
+
+        Library.WatermarkText.Visible = false;
+    end;
+
+    function Watermark:SetAnimate(State)
+        State = (not not State);
+
+        if Watermark.Animate == State then
+            return;
+        end;
+
+        Watermark.Animate = State;
+        Watermark.LetterToken = Watermark.LetterToken + 1;
+
+        if State then
+            Watermark.LastText = nil;
+            Watermark:Apply();
+        else
+            ClearLetters();
+
+            if Library.WatermarkText then
+                Library.WatermarkText.Visible = true;
+            end;
+        end;
+    end;
+
+    Track(RunService.RenderStepped:Connect(function()
+        if not Watermark.Animate then
+            return;
+        end;
+
+        local Time = os.clock() * WaveSpeed;
+
+        for _, Letter in next, Watermark.Letters do
+            local Y = math.floor(math.sin(Time - Letter.Index * WaveStep) * WaveHeight + 0.5);
+            Letter.Label.Position = UDim2.fromOffset(Letter.X, Y);
+        end;
+    end));
+
+    table.insert(Shell.Cleanups, function()
+        Watermark.Animate = false;
+        ClearLetters();
+
+        if Library.WatermarkText then
+            Library.WatermarkText.Visible = true;
+        end;
+    end);
 
     do
         local FrameCount, WindowStart = 0, os.clock();
@@ -2087,7 +2256,7 @@ function Module.Create(Library, Config)
             Tip = 'Watermark';
             Arrow = true;
             Action = function() Watermark:Toggle(); end;
-            OnArrow = function() Watermark:ToggleDropdown(); end;
+            OnArrow = function() Watermark:TogglePanel(); end;
         };
     };
 
@@ -2597,7 +2766,7 @@ function Module.Create(Library, Config)
                 end;
             end);
 
-            Library:AddToolTip('Watermark elements', ArrowFrame);
+            Library:AddToolTip('Watermark options', ArrowFrame);
 
             Button.ArrowFrame = ArrowFrame;
         end;
@@ -2648,177 +2817,66 @@ function Module.Create(Library, Config)
         end;
     end;
 
-    -- < Watermark dropdown >
-    -- Opens from the arrow beside the watermark icon. Each row ticks one element, the text always follows the fixed order.
+    -- < Watermark panel >
+    -- Opens from the arrow beside the watermark icon, to the right of the taskbar. A normal floating window, so it hides
+    -- and returns with the main menu and takes the glow. Element order in the text is always Title / FPS / Ping / Game / Build.
 
-    local DropdownRowHeight, DropdownWidth, DropdownHeader = 24, 168, 26;
+    local PanelWidth = 220;
 
-    -- Full-screen click catcher under the dropdown, so a click anywhere else closes it without any mouse-coordinate math.
-    local DropdownCatcher = Library:Create('TextButton', {
-        AutoButtonColor = false;
-        BackgroundTransparency = 1;
-        Size = UDim2.fromScale(1, 1);
-        Text = '';
-        Visible = false;
-        ZIndex = 20;
-        Parent = TaskbarGui;
+    local PanelWindow = Library:CreateFloatingWindow({
+        Title = 'Watermark';
+        Id = 'Watermark';
+        Size = WindowSize('Watermark', PanelWidth, 200);
+        AutoSize = true;
+        Position = WindowPosition('Watermark', Layout.At(BarWidth / 2 + 10, 4, PanelWidth, true));
     });
 
-    local DropdownRest = UDim2.new(1, 0, 1, 6);
+    local ElementsBox = PanelWindow:AddGroupbox('Watermark elements');
+    local ElementToggles = {};
+    local PanelSyncing = false;
 
-    local Dropdown = Library:Create('Frame', {
-        Active = true;
-        AnchorPoint = Vector2.new(1, 0);
-        BackgroundColor3 = Library.MainColor;
-        BorderSizePixel = 0;
-        Position = DropdownRest;
-        Size = UDim2.fromOffset(DropdownWidth, DropdownHeader + #Watermark.Order * DropdownRowHeight + 8);
-        Visible = false;
-        ZIndex = 21;
-        Parent = Holder;
-    });
+    for _, Key in next, Watermark.Order do
+        local Idx = 'ShellWatermark' .. Key;
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, 10); Parent = Dropdown; });
-
-    local DropdownStroke = Library:Create('UIStroke', {
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-        Color = Library.OutlineColor;
-        Thickness = 1;
-        Transparency = 0.15;
-        Parent = Dropdown;
-    });
-
-    Library:AddToRegistry(Dropdown, { BackgroundColor3 = 'MainColor'; });
-    Library:AddToRegistry(DropdownStroke, { Color = 'OutlineColor'; });
-
-    Appearance:AttachGlow(Dropdown, { Radius = 10; ZIndex = 1; Boost = 0.9; });
-
-    Library:CreateLabel({
-        Position = UDim2.fromOffset(12, 5);
-        Size = UDim2.new(1, -24, 0, DropdownHeader - 8);
-        Text = 'Watermark elements';
-        TextSize = 12;
-        TextTransparency = 0.35;
-        TextXAlignment = Enum.TextXAlignment.Left;
-        ZIndex = 24;
-        Parent = Dropdown;
-    });
-
-    local DropdownRows = {};
-
-    for Index, Key in next, Watermark.Order do
-        local Row = Library:Create('Frame', {
-            BackgroundTransparency = 1;
-            BorderSizePixel = 0;
-            Position = UDim2.fromOffset(4, DropdownHeader + (Index - 1) * DropdownRowHeight);
-            Size = UDim2.new(1, -8, 0, DropdownRowHeight - 2);
-            ZIndex = 23;
-            Parent = Dropdown;
-        });
-
-        local RowBack = Library:Create('Frame', {
-            BackgroundColor3 = Library.FontColor;
-            BackgroundTransparency = 1;
-            BorderSizePixel = 0;
-            Size = UDim2.fromScale(1, 1);
-            ZIndex = 23;
-            Parent = Row;
-        });
-
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 6); Parent = RowBack; });
-
-        -- Linoria-style toggle outer
-        local ToggleOuter = Library:Create('Frame', {
-            BackgroundColor3 = Color3.new(0, 0, 0);
-            BorderColor3 = Color3.new(0, 0, 0);
-            Position = UDim2.new(0, 8, 0.5, -7);
-            Size = UDim2.fromOffset(14, 14);
-            ZIndex = 24;
-            Parent = Row;
-        });
-
-        local ToggleInner = Library:Create('Frame', {
-            BackgroundColor3 = Library.MainColor;
-            BorderColor3 = Library.OutlineColor;
-            BorderMode = Enum.BorderMode.Inset;
-            Size = UDim2.fromScale(1, 1);
-            ZIndex = 25;
-            Parent = ToggleOuter;
-        });
-
-        local ToggleFill = Library:Create('Frame', {
-            BackgroundColor3 = Library.AccentColor;
-            BorderColor3 = Library.AccentColorDark;
-            BorderMode = Enum.BorderMode.Inset;
-            Size = UDim2.fromScale(1, 1);
-            Visible = false;
-            ZIndex = 26;
-            Parent = ToggleInner;
-        });
-
-        Library:AddToRegistry(ToggleOuter, { BorderColor3 = 'Black'; });
-        Library:AddToRegistry(ToggleInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
-        });
-        Library:AddToRegistry(ToggleFill, {
-            BackgroundColor3 = 'AccentColor';
-            BorderColor3 = 'AccentColorDark';
-        });
-
-        local Label = Library:CreateLabel({
-            Position = UDim2.fromOffset(30, 0);
-            Size = UDim2.new(1, -36, 1, 0);
+        ElementsBox:AddToggle(Idx, {
             Text = Watermark.Labels[Key];
-            TextSize = 14;
-            TextXAlignment = Enum.TextXAlignment.Left;
-            ZIndex = 24;
-            Parent = Row;
+            Default = Watermark.Ticked[Key];
+            Callback = function(Value)
+                if not PanelSyncing then
+                    Watermark:SetTicked(Key, Value);
+                end;
+            end;
         });
 
-        Row.MouseEnter:Connect(function()
-            Library:Tween(RowBack, { BackgroundTransparency = 0.93; }, ButtonInfo);
-            Library:Tween(ToggleInner, { BorderColor3 = Library.AccentColor; }, ButtonInfo);
-        end);
-
-        Row.MouseLeave:Connect(function()
-            Library:Tween(RowBack, { BackgroundTransparency = 1; }, ButtonInfo);
-            Library:Tween(ToggleInner, { BorderColor3 = Library.OutlineColor; }, ButtonInfo);
-        end);
-
-        -- multi-select: only flips the tick, never closes the dropdown
-        Row.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                Watermark:SetTicked(Key, not Watermark.Ticked[Key]);
-            end;
-        end);
-
-        DropdownRows[Key] = { Fill = ToggleFill; Label = Label; };
+        ElementToggles[Key] = Toggles[Idx];
     end;
 
-    local function RefreshDropdown()
-        for Key, Row in next, DropdownRows do
-            Row.Fill.Visible = Watermark.Ticked[Key] == true;
+    local AnimationBox = PanelWindow:AddGroupbox('Animation');
 
-            if Key == 'Build' and Watermark.Text.Build == '' then
-                Row.Label.Text = 'Build (not set)';
-            else
-                Row.Label.Text = Watermark.Labels[Key];
+    AnimationBox:AddToggle('ShellWatermarkAnimate', {
+        Text = 'Animate watermark';
+        Default = false;
+        Callback = function(Value)
+            Watermark:SetAnimate(Value);
+        end;
+    });
+
+    local function SyncPanel()
+        PanelSyncing = true;
+
+        for Key, Toggle in next, ElementToggles do
+            if Toggle and Toggle.Value ~= Watermark.Ticked[Key] then
+                Toggle:SetValue(Watermark.Ticked[Key]);
             end;
         end;
+
+        PanelSyncing = false;
     end;
 
-    function Watermark:SetDropdownOpen(State)
-        State = (not not State);
+    Shell.Windows.Watermark = PanelWindow;
 
-        if State and not Watermark.DropdownOpen then
-            Dropdown.Position = UDim2.new(1, 0, 1, 0);
-            Library:Tween(Dropdown, { Position = DropdownRest; }, ButtonInfo);
-        end;
-
-        Watermark.DropdownOpen = State;
-        Dropdown.Visible = State;
-        DropdownCatcher.Visible = State;
+    PanelWindow.OnVisibilityChanged = function(State)
+        Watermark.PanelOpen = State;
 
         local Button = Shell.Buttons.Watermark;
 
@@ -2827,18 +2885,33 @@ function Module.Create(Library, Config)
         end;
     end;
 
-    function Watermark:ToggleDropdown()
-        Watermark:SetDropdownOpen(not Watermark.DropdownOpen);
+    function Watermark:SetPanelOpen(State)
+        PanelWindow:SetVisible(State);
     end;
 
-    DropdownCatcher.Activated:Connect(function()
-        Watermark:SetDropdownOpen(false);
-    end);
+    function Watermark:TogglePanel()
+        PanelWindow:Toggle();
+    end;
 
-    Watermark.OnElementsChanged = RefreshDropdown;
-    RefreshDropdown();
+    Watermark.OnElementsChanged = SyncPanel;
+    SyncPanel();
 
     Shell.Watermark = Watermark;
+
+    -- game.Name is 'Ugc' in user-generated places, so ask the marketplace for the experience name instead
+    if WatermarkConfig.Game == nil then
+        task.spawn(function()
+            local Ok, Info = pcall(function()
+                return game:GetService('MarketplaceService'):GetProductInfo(game.PlaceId);
+            end);
+
+            local Name = (Ok and type(Info) == 'table' and type(Info.Name) == 'string' and Info.Name ~= '') and Info.Name or game.Name;
+
+            if not Shell.Destroyed then
+                Watermark:SetText('Game', Name);
+            end;
+        end);
+    end;
     Shell.Appearance = Appearance;
 
     if Watermark.Available then
@@ -2857,10 +2930,6 @@ function Module.Create(Library, Config)
         TaskbarToken = TaskbarToken + 1;
 
         local Token = TaskbarToken;
-
-        if not Show then
-            Watermark:SetDropdownOpen(false);
-        end;
 
         local Position = Show and ShownPosition or HiddenPosition;
         local BarFade = Show and 0 or 1;
