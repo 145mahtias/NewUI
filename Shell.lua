@@ -666,7 +666,7 @@ function Module.Create(Library, Config)
         -- The model is a clone of your own character (falls back to Players:CreateHumanoidModelFromUserId).
         -- Its root sits at the origin and the camera orbits nothing: the model itself turns around the Y axis.
         local AutoSpeed = math.rad(40);       -- radians per second while not holding the mouse
-        local DragSensitivity = 0.012;        -- radians per pixel of horizontal mouse movement, untuned
+        local DragSensitivity = 0.014;        -- radians per pixel of horizontal mouse movement
         local BoxAspect = 0.6;                -- preview box width / height, preview geometry only
         local ReloadDelay = 3;                -- seconds between failed avatar loads
 
@@ -882,9 +882,12 @@ function Module.Create(Library, Config)
         end;
 
         -- Click and hold turns the avatar with the mouse and stops the automatic spin until the button is released.
+        local LastDragX = nil;
+
         Hit.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
                 Dragging = true;
+                LastDragX = Input.Position.X;
 
                 if Window.Gui.DisplayOrder ~= Library.TopOrder then
                     Window.Gui.DisplayOrder = Library:NextOrder();
@@ -895,13 +898,17 @@ function Module.Create(Library, Config)
         Track(InputService.InputEnded:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
                 Dragging = false;
+                LastDragX = nil;
             end;
         end));
 
         Track(InputService.InputChanged:Connect(function(Input)
-            if Dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
-                Angle = Angle + Input.Delta.X * DragSensitivity;
-            end;
+            if not Dragging then return; end;
+            if Input.UserInputType ~= Enum.UserInputType.MouseMovement then return; end;
+
+            local Dx = Input.Position.X - (LastDragX or Input.Position.X);
+            LastDragX = Input.Position.X;
+            Angle = Angle + Dx * DragSensitivity;
         end));
 
         Track(LocalPlayer.CharacterAdded:Connect(function()
@@ -2140,51 +2147,16 @@ function Module.Create(Library, Config)
 
     Library:AddToRegistry(BarBack, { BackgroundColor3 = 'MainColor'; });
 
-    Library:Create('UIGradient', {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(176, 176, 176))
-        });
-        Rotation = 90;
-        Parent = BarBack;
-    });
-
-    -- soft accent wash under the top line
-    local BarGlow = Library:Create('Frame', {
+    -- thin accent line at the top of the bar
+    local BarLine = Library:Create('Frame', {
         BackgroundColor3 = Library.AccentColor;
         BorderSizePixel = 0;
-        Size = UDim2.new(1, 0, 0, 18);
-        ZIndex = 3;
-        Parent = BarBack;
-    });
-
-    Library:Create('UIGradient', {
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.8),
-            NumberSequenceKeypoint.new(1, 1),
-        });
-        Rotation = 90;
-        Parent = BarGlow;
-    });
-
-    Library:AddToRegistry(BarGlow, { BackgroundColor3 = 'AccentColor'; });
-
-    local BarLine = Library:Create('Frame', {
-        BackgroundColor3 = Color3.new(1, 1, 1);
-        BorderSizePixel = 0;
-        Size = UDim2.new(1, 0, 0, 2);
+        Size = UDim2.new(1, 0, 0, 1);
         ZIndex = 4;
         Parent = BarBack;
     });
 
-    local BarLineGradient = Library:Create('UIGradient', {
-        Color = Library:GetAccentSequence();
-        Parent = BarLine;
-    });
-
-    Library:AddToRegistry(BarLineGradient, {
-        Color = function() return Library:GetAccentSequence(); end;
-    });
+    Library:AddToRegistry(BarLine, { BackgroundColor3 = 'AccentColor'; });
 
     -- thin accent outline, drawn outside the clipped bar; it fades with the bar and turns slowly
     local Outline = Library:Create('Frame', {
@@ -2337,59 +2309,40 @@ function Module.Create(Library, Config)
     end;
 
     local IconBuilders = {
-        -- window with a title bar, a sidebar and content lines
         UI = function(Canvas, Add)
-            IconRing(Canvas, Add, 1, 2, 18, 16, 4, 1.5);
-            IconPill(Canvas, Add, 1, 6.75, 18, 1.5);
-            IconPill(Canvas, Add, 7, 7, 1.5, 11);
-            IconPill(Canvas, Add, 10.5, 10, 5.5, 1.5);
-            IconPill(Canvas, Add, 10.5, 13.25, 3.5, 1.5, 0.45);
+            IconRing(Canvas, Add, 2, 2, 16, 16, 3, 1.4);
+            IconPill(Canvas, Add, 2, 6, 16, 1.4);
+            IconPill(Canvas, Add, 5, 9, 1.4, 7);
+            IconPill(Canvas, Add, 8.5, 10, 6, 1.3);
+            IconPill(Canvas, Add, 8.5, 13, 4, 1.3, 0.5);
         end;
 
-        -- corner brackets around a figure
         ESP = function(Canvas, Add)
-            IconPill(Canvas, Add, 1, 1, 6, 1.75);
-            IconPill(Canvas, Add, 1, 1, 1.75, 6);
-            IconPill(Canvas, Add, 13, 1, 6, 1.75);
-            IconPill(Canvas, Add, 17.25, 1, 1.75, 6);
-            IconPill(Canvas, Add, 1, 17.25, 6, 1.75);
-            IconPill(Canvas, Add, 1, 13, 1.75, 6);
-            IconPill(Canvas, Add, 13, 17.25, 6, 1.75);
-            IconPill(Canvas, Add, 17.25, 13, 1.75, 6);
-
-            IconFill(Canvas, Add, 8, 5, 4, 4, 2);
-            IconFill(Canvas, Add, 6, 10, 8, 5, 2.5);
+            IconPill(Canvas, Add, 1, 1, 5, 1.5); IconPill(Canvas, Add, 1, 1, 1.5, 5);
+            IconPill(Canvas, Add, 14, 1, 5, 1.5); IconPill(Canvas, Add, 17.5, 1, 1.5, 5);
+            IconPill(Canvas, Add, 1, 17.5, 5, 1.5); IconPill(Canvas, Add, 1, 14, 1.5, 5);
+            IconPill(Canvas, Add, 14, 17.5, 5, 1.5); IconPill(Canvas, Add, 17.5, 14, 1.5, 5);
+            IconFill(Canvas, Add, 8, 5, 4, 3.5, 1.8);
+            IconFill(Canvas, Add, 6.5, 9.5, 7, 5, 2);
         end;
 
-        -- three sliders with round knobs
         Config = function(Canvas, Add)
-            for _, Row in next, { { 4, 13 }, { 10, 6 }, { 16, 11 } } do
-                IconPill(Canvas, Add, 1, Row[1] - 0.75, 18, 1.5, 0.5);
-                IconFill(Canvas, Add, Row[2] - 2.5, Row[1] - 2.5, 5, 5, 2.5);
+            for i = 0, 2 do
+                local Y = 4 + i * 5;
+                IconPill(Canvas, Add, 3, Y, 14, 1.4);
+                IconFill(Canvas, Add, 5 + i * 3, Y - 1.5, 4, 4, 2);
             end;
         end;
 
-        -- terminal: prompt chevron and cursor in a rounded screen
-        Console = function(Canvas, Add)
-            IconRing(Canvas, Add, 1, 3, 18, 14, 4, 1.5);
-            IconLine(Canvas, Add, 5.5, 7.5, 8.5, 10, 1.6);
-            IconLine(Canvas, Add, 8.5, 10, 5.5, 12.5, 1.6);
-            IconPill(Canvas, Add, 10.5, 12, 4.5, 1.6);
-        end;
-
-        -- two figures, the one behind dimmed
         Players = function(Canvas, Add)
-            IconFill(Canvas, Add, 12.5, 4, 4.5, 4.5, 2.25, 0.5);
-            IconDome(Canvas, Add, 11, 10.5, 8, 6.5, 0.5);
-            IconFill(Canvas, Add, 4.5, 2.5, 6, 6, 3);
-            IconDome(Canvas, Add, 2, 10, 11, 7);
+            IconFill(Canvas, Add, 7, 2, 6, 6, 3);
+            IconDome(Canvas, Add, 3, 10, 14, 7);
         end;
 
-        -- label strip with text
         Watermark = function(Canvas, Add)
-            IconRing(Canvas, Add, 1, 5, 18, 10, 5, 1.5);
-            IconPill(Canvas, Add, 5, 9.25, 5.5, 1.5);
-            IconPill(Canvas, Add, 11.75, 9.25, 3.25, 1.5, 0.5);
+            IconRing(Canvas, Add, 1, 5, 18, 10, 4, 1.4);
+            IconPill(Canvas, Add, 5, 9, 6, 1.4);
+            IconPill(Canvas, Add, 12, 9, 3, 1.4, 0.45);
         end;
     };
 
@@ -2764,39 +2717,44 @@ function Module.Create(Library, Config)
 
         Library:Create('UICorner', { CornerRadius = UDim.new(0, 6); Parent = RowBack; });
 
-        local CheckBox = Library:Create('Frame', {
-            BackgroundColor3 = Library.BackgroundColor;
-            BorderSizePixel = 0;
+        -- Linoria-style toggle outer
+        local ToggleOuter = Library:Create('Frame', {
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Color3.new(0, 0, 0);
             Position = UDim2.new(0, 8, 0.5, -7);
             Size = UDim2.fromOffset(14, 14);
             ZIndex = 24;
             Parent = Row;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = CheckBox; });
-
-        local CheckStroke = Library:Create('UIStroke', {
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-            Color = Library.OutlineColor;
-            Thickness = 1;
-            Parent = CheckBox;
-        });
-
-        local CheckFill = Library:Create('Frame', {
-            AnchorPoint = Vector2.new(0.5, 0.5);
-            BackgroundColor3 = Library.AccentColor;
-            BorderSizePixel = 0;
-            Position = UDim2.fromScale(0.5, 0.5);
-            Size = UDim2.fromOffset(0, 0);
+        local ToggleInner = Library:Create('Frame', {
+            BackgroundColor3 = Library.MainColor;
+            BorderColor3 = Library.OutlineColor;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.fromScale(1, 1);
             ZIndex = 25;
-            Parent = CheckBox;
+            Parent = ToggleOuter;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, 3); Parent = CheckFill; });
+        local ToggleFill = Library:Create('Frame', {
+            BackgroundColor3 = Library.AccentColor;
+            BorderColor3 = Library.AccentColorDark;
+            BorderMode = Enum.BorderMode.Inset;
+            Size = UDim2.fromScale(1, 1);
+            Visible = false;
+            ZIndex = 26;
+            Parent = ToggleInner;
+        });
 
-        Library:AddToRegistry(CheckBox, { BackgroundColor3 = 'BackgroundColor'; });
-        Library:AddToRegistry(CheckStroke, { Color = 'OutlineColor'; });
-        Library:AddToRegistry(CheckFill, { BackgroundColor3 = 'AccentColor'; });
+        Library:AddToRegistry(ToggleOuter, { BorderColor3 = 'Black'; });
+        Library:AddToRegistry(ToggleInner, {
+            BackgroundColor3 = 'MainColor';
+            BorderColor3 = 'OutlineColor';
+        });
+        Library:AddToRegistry(ToggleFill, {
+            BackgroundColor3 = 'AccentColor';
+            BorderColor3 = 'AccentColorDark';
+        });
 
         local Label = Library:CreateLabel({
             Position = UDim2.fromOffset(30, 0);
@@ -2810,28 +2768,27 @@ function Module.Create(Library, Config)
 
         Row.MouseEnter:Connect(function()
             Library:Tween(RowBack, { BackgroundTransparency = 0.93; }, ButtonInfo);
-            Library:Tween(CheckStroke, { Color = Library.AccentColor; }, ButtonInfo);
+            Library:Tween(ToggleInner, { BorderColor3 = Library.AccentColor; }, ButtonInfo);
         end);
 
         Row.MouseLeave:Connect(function()
             Library:Tween(RowBack, { BackgroundTransparency = 1; }, ButtonInfo);
-            Library:Tween(CheckStroke, { Color = Library.OutlineColor; }, ButtonInfo);
+            Library:Tween(ToggleInner, { BorderColor3 = Library.OutlineColor; }, ButtonInfo);
         end);
 
+        -- multi-select: only flips the tick, never closes the dropdown
         Row.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
                 Watermark:SetTicked(Key, not Watermark.Ticked[Key]);
             end;
         end);
 
-        DropdownRows[Key] = { Fill = CheckFill; Label = Label; };
+        DropdownRows[Key] = { Fill = ToggleFill; Label = Label; };
     end;
 
     local function RefreshDropdown()
         for Key, Row in next, DropdownRows do
-            Library:Tween(Row.Fill, {
-                Size = Watermark.Ticked[Key] and UDim2.fromOffset(8, 8) or UDim2.fromOffset(0, 0);
-            }, ButtonInfo);
+            Row.Fill.Visible = Watermark.Ticked[Key] == true;
 
             if Key == 'Build' and Watermark.Text.Build == '' then
                 Row.Label.Text = 'Build (not set)';
@@ -3111,6 +3068,45 @@ function Module.Create(Library, Config)
             end;
         end;
     end;
+
+    -- staged entrance: shell chrome first, then main menu if already open
+    local FadeToken = 0;
+
+    local function PlayEntrance()
+        FadeToken = FadeToken + 1;
+        local Token = FadeToken;
+
+        for _, Win in next, Shell.Windows do
+            if Win and Win.Gui then
+                local Root = Win.Gui;
+                if Root:IsA('CanvasGroup') then
+                    Root.GroupTransparency = 1;
+                    Library:Tween(Root, { GroupTransparency = 0; }, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out));
+                elseif Root:IsA('Frame') or Root:IsA('ScreenGui') then
+                    -- best-effort on first-level frames
+                    for _, Child in next, Root:GetChildren() do
+                        if Child:IsA('Frame') and Child.BackgroundTransparency < 1 then
+                            local Cache = Child.BackgroundTransparency;
+                            Child.BackgroundTransparency = 1;
+                            Library:Tween(Child, { BackgroundTransparency = Cache; }, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out));
+                        end;
+                    end;
+                end;
+            end;
+        end;
+
+        -- taskbar is driven by SetTaskbar; if menu is already open it will animate in
+        if (not HideWithMenu) or Library.MenuOpen then
+            SetTaskbar(true, false);
+        end;
+
+        task.delay(0.32, function()
+            if Token ~= FadeToken then return; end;
+            -- main window fade is already handled by Library:Toggle when AutoShow / first open
+        end);
+    end;
+
+    task.defer(PlayEntrance);
 
     Shell.Taskbar = TaskbarGui;
 
