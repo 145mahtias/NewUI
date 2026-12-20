@@ -89,10 +89,10 @@ local Library = {
     HudRegistry = {};
 
     FontColor = Color3.fromRGB(255, 255, 255);
-    MainColor = Color3.fromRGB(28, 28, 28);
-    BackgroundColor = Color3.fromRGB(20, 20, 20);
-    AccentColor = Color3.fromRGB(0, 85, 255);
-    OutlineColor = Color3.fromRGB(50, 50, 50);
+    MainColor = Color3.fromRGB(28, 26, 36);
+    BackgroundColor = Color3.fromRGB(21, 19, 27);
+    AccentColor = Color3.fromRGB(183, 148, 246);
+    OutlineColor = Color3.fromRGB(52, 48, 74);
     RiskColor = Color3.fromRGB(255, 50, 50),
 
     Black = Color3.new(0, 0, 0);
@@ -136,6 +136,134 @@ function Library:Tween(Inst, Properties, Info)
 
     return Tween;
 end;
+
+-- Fades Root and everything under it by tweening each object's own transparency.
+-- Objects named Glow (and their children) and Cover are skipped because they manage their own transparency.
+-- When showing, every object is set transparent first, so call it in the same step Root becomes visible.
+local FadeCache = setmetatable({}, { __mode = 'k' });
+
+function Library:FadeGui(Root, Visible, Time, Style)
+    if typeof(Root) ~= 'Instance' then
+        return;
+    end;
+
+    Time = Time or 0.3;
+
+    local Info = TweenInfo.new(Time, Style or Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
+    local Objects = Root:GetDescendants();
+
+    table.insert(Objects, 1, Root);
+
+    for _, Desc in next, Objects do
+        if Desc.Name == 'Glow' or Desc.Name == 'Cover' or (Desc.Parent and Desc.Parent.Name == 'Glow') then
+            continue;
+        end;
+
+        local Properties;
+
+        if Desc:IsA('ImageLabel') then
+            Properties = { 'ImageTransparency', 'BackgroundTransparency' };
+        elseif Desc:IsA('TextLabel') or Desc:IsA('TextBox') or Desc:IsA('TextButton') then
+            Properties = { 'TextTransparency', 'BackgroundTransparency' };
+        elseif Desc:IsA('Frame') or Desc:IsA('ScrollingFrame') then
+            Properties = { 'BackgroundTransparency' };
+        elseif Desc:IsA('UIStroke') then
+            Properties = { 'Transparency' };
+        end;
+
+        if Properties then
+            local Cache = FadeCache[Desc];
+
+            if not Cache then
+                Cache = {};
+                FadeCache[Desc] = Cache;
+            end;
+
+            for _, Prop in next, Properties do
+                if Cache[Prop] == nil then
+                    Cache[Prop] = Desc[Prop];
+                end;
+
+                local Rest = Cache[Prop];
+
+                if Rest < 1 then
+                    if Visible then
+                        Desc[Prop] = 1;
+                    end;
+
+                    TweenService:Create(Desc, Info, { [Prop] = Visible and Rest or 1 }):Play();
+                end;
+            end;
+        end;
+    end;
+
+    return Time;
+end;
+
+-- Soft glow around Target: nested rings of thin strokes that fade outward, tinted with the accent color.
+-- Settings: Size (px, default 12), Strength (0..1, default 0.55), Radius (Target corner radius in px).
+-- Returns an object with :SetShown(State, Time).
+function Library:CreateGlow(Target, Settings)
+    Settings = Settings or {};
+
+    local RingCount = 8;
+    local Strength = Settings.Strength or 0.55;
+    local Radius = Settings.Radius or 0;
+    local Thickness = (Settings.Size or 12) / RingCount;
+
+    local Glow = { Strokes = {}; Rest = {}; };
+
+    for Idx = 1, RingCount do
+        local Offset = (Idx - 1) * Thickness;
+
+        local Ring = Library:Create('Frame', {
+            Name = 'Glow';
+            Active = false;
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(-Offset, -Offset);
+            Size = UDim2.new(1, Offset * 2, 1, Offset * 2);
+            ZIndex = 1;
+            Parent = Target;
+        });
+
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius + Offset); Parent = Ring; });
+
+        local Stroke = Library:Create('UIStroke', {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+            Color = Library.AccentColor;
+            LineJoinMode = Enum.LineJoinMode.Round;
+            Thickness = Thickness;
+            Transparency = 1 - Strength * (1 - (Idx - 0.5) / RingCount) ^ 2;
+            Parent = Ring;
+        });
+
+        Library:AddToRegistry(Stroke, { Color = 'AccentColor'; });
+
+        Glow.Strokes[Idx] = Stroke;
+        Glow.Rest[Idx] = Stroke.Transparency;
+    end;
+
+    function Glow:SetShown(State, Time)
+        for Idx, Stroke in next, Glow.Strokes do
+            local Value = State and Glow.Rest[Idx] or 1;
+
+            if Time and Time > 0 then
+                if State then
+                    Stroke.Transparency = 1;
+                end;
+
+                Library:Tween(Stroke, { Transparency = Value; }, TweenInfo.new(Time, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut));
+            else
+                Stroke.Transparency = Value;
+            end;
+        end;
+    end;
+
+    return Glow;
+end;
+
+local DropdownTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
 
 local RainbowStep = 0
 local Hue = 0
@@ -2525,11 +2653,13 @@ do
         end
 
         local MAX_DROPDOWN_ITEMS = 8;
+        local ListSize = UDim2.new();
 
         local ListOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0);
             BorderColor3 = Color3.new(0, 0, 0);
             ZIndex = 20;
+            ClipsDescendants = true;
             Visible = false;
             Parent = Library:GetGui(Container);
         });
@@ -2539,7 +2669,8 @@ do
         end;
 
         local function RecalculateListSize(YSize)
-            ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * 20 + 2))
+            ListSize = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * 20 + 2));
+            ListOuter.Size = ListSize;
         end;
 
         RecalculateListPosition();
@@ -2748,15 +2879,17 @@ do
         end;
 
         function Dropdown:OpenDropdown()
+            ListOuter.Size = UDim2.fromOffset(ListSize.X.Offset, 0);
             ListOuter.Visible = true;
             Library.OpenedFrames[ListOuter] = true;
-            DropdownArrow.Rotation = 180;
+            Library:Tween(ListOuter, { Size = ListSize; }, DropdownTween);
+            Library:Tween(DropdownArrow, { Rotation = 180; }, DropdownTween);
         end;
 
         function Dropdown:CloseDropdown()
             ListOuter.Visible = false;
             Library.OpenedFrames[ListOuter] = nil;
-            DropdownArrow.Rotation = 0;
+            Library:Tween(DropdownArrow, { Rotation = 0; }, DropdownTween);
         end;
 
         function Dropdown:OnChanged(Func)
@@ -3780,6 +3913,131 @@ function Library:CreateFloatingWindow(Config)
     return Window;
 end;
 
+
+-- Build picker. A small floating window with a build dropdown, a Load button, a progress bar and a status line.
+-- Config: Title, Subtitle, Builds (array of strings), Default (string), OnLoad(BuildName, Loader).
+-- Loader:SetProgress(Fraction, Status), Loader:Fail(Message), Loader:Close(Time).
+-- It does not use CreateWindow, so Library:Toggle of the main menu is not touched.
+function Library:CreateLoader(Config)
+    if type(Config) ~= 'table' then Config = {}; end;
+
+    local Builds = type(Config.Builds) == 'table' and Config.Builds or {};
+
+    assert(#Builds > 0, 'CreateLoader: Builds must be a non-empty array of strings.');
+
+    local Loader = { Busy = false; Closed = false; };
+
+    local Window = Library:CreateFloatingWindow({
+        Title = Config.Title or 'Loader';
+        Size = UDim2.fromOffset(300, 200);
+        Position = UDim2.new(0.5, -150, 0.5, -100);
+        AutoSize = true;
+    });
+
+    Loader.Window = Window;
+
+    local Glow = Library:CreateGlow(Window.Outer, { Size = 14; Strength = 0.55; Radius = 0; });
+    Loader.Glow = Glow;
+
+    local Box = Window:AddGroupbox(Config.Subtitle or 'Select build');
+
+    local DefaultIndex = table.find(Builds, Config.Default) or 1;
+    local Idx = '__LoaderBuild_' .. tostring(Library:NextOrder());
+    Loader.Idx = Idx;
+
+    Box:AddDropdown(Idx, { Text = 'Build'; Values = Builds; Default = DefaultIndex; });
+
+    local Status = Box:AddLabel('Idle', true);
+
+    local BarBack = Library:Create('Frame', {
+        BackgroundColor3 = Library.MainColor;
+        BorderColor3 = Library.OutlineColor;
+        Size = UDim2.new(1, -4, 0, 8);
+        ZIndex = 5;
+        Parent = Box.Container;
+    });
+
+    Library:AddToRegistry(BarBack, { BackgroundColor3 = 'MainColor'; BorderColor3 = 'OutlineColor'; });
+
+    local BarFill = Library:Create('Frame', {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Size = UDim2.new(0, 0, 1, 0);
+        ZIndex = 6;
+        Parent = BarBack;
+    });
+
+    Library:AddToRegistry(BarFill, { BackgroundColor3 = 'AccentColor'; });
+
+    Box:AddBlank(5);
+
+    local LoadButton;
+
+    function Loader:GetBuild()
+        return Options[Idx] and Options[Idx].Value or Builds[DefaultIndex];
+    end;
+
+    function Loader:SetProgress(Fraction, Text)
+        Fraction = math.clamp(tonumber(Fraction) or 0, 0, 1);
+
+        Library:Tween(BarFill, { Size = UDim2.new(Fraction, 0, 1, 0); }, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out));
+
+        if type(Text) == 'string' then
+            Status:SetText(Text);
+        end;
+    end;
+
+    function Loader:Fail(Message)
+        Loader.Busy = false;
+        Library:Tween(BarFill, { Size = UDim2.new(0, 0, 1, 0); });
+        Status:SetText('Failed: ' .. tostring(Message));
+        Library:Notify('Load failed: ' .. tostring(Message), 6);
+    end;
+
+    function Loader:Close(Time)
+        if Loader.Closed then
+            return;
+        end;
+
+        Loader.Closed = true;
+        Glow:SetShown(false, Time or 0.25);
+        Window:Hide();
+
+        task.delay((Time or 0.25) + 0.2, function()
+            Window:Destroy();
+        end);
+    end;
+
+    LoadButton = Box:AddButton({
+        Text = 'Load';
+        Func = function()
+            if Loader.Busy or Loader.Closed then
+                return;
+            end;
+
+            Loader.Busy = true;
+
+            local Build = Loader:GetBuild();
+
+            Loader:SetProgress(0.02, 'Starting ' .. tostring(Build) .. '...');
+
+            task.spawn(function()
+                local Ok, Err = pcall(Config.OnLoad, Build, Loader);
+
+                if not Ok then
+                    Loader:Fail(Err);
+                end;
+            end);
+        end;
+        Tooltip = 'Load the selected build';
+    });
+
+    Window:Show();
+    Glow:SetShown(true, 0.35);
+
+    return Loader;
+end;
+
 function Library:CreateWindow(...)
     local Arguments = { ... }
     local Config = { AnchorPoint = Vector2.zero }
@@ -3903,6 +4161,96 @@ function Library:CreateWindow(...)
         BorderColor3 = 'OutlineColor';
     });
 
+
+    -- soft accent glow around the whole window
+    local WindowGlow = Library:CreateGlow(Outer, { Size = 14; Strength = 0.5; Radius = 0; });
+
+    -- line under the tabs, with an accent marker that slides to the selected tab
+    local TabLine = Library:Create('Frame', {
+        BackgroundColor3 = Library.OutlineColor;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 8, 0, 31);
+        Size = UDim2.new(1, -16, 0, 1);
+        ZIndex = 2;
+        Parent = MainSectionInner;
+    });
+
+    Library:Create('UIGradient', {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.08, 0),
+            NumberSequenceKeypoint.new(0.92, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        });
+        Parent = TabLine;
+    });
+
+    Library:AddToRegistry(TabLine, { BackgroundColor3 = 'OutlineColor'; });
+
+    local TabIndicator = Library:Create('Frame', {
+        BackgroundColor3 = Library.AccentColor;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 8, 0, 31);
+        Size = UDim2.new(0, 0, 0, 2);
+        ZIndex = 3;
+        Parent = MainSectionInner;
+    });
+
+    Library:AddToRegistry(TabIndicator, { BackgroundColor3 = 'AccentColor'; });
+
+    -- covers the tab area briefly while a newly selected tab fades in (named Cover so FadeGui leaves it alone)
+    local TabCover = Library:Create('Frame', {
+        Name = 'Cover';
+        BackgroundColor3 = Library.MainColor;
+        BackgroundTransparency = 1;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 8, 0, 34);
+        Size = UDim2.new(1, -16, 1, -42);
+        Visible = false;
+        ZIndex = 50;
+        Parent = MainSectionInner;
+    });
+
+    Library:AddToRegistry(TabCover, { BackgroundColor3 = 'MainColor'; });
+
+    local TabSlide = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+    local TabCoverTween = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+    local TabIndicatorTween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+
+    local ActiveTab, ActiveTabButton, SwitchToken = nil, nil, 0;
+    local IndicatorX, IndicatorW, IndicatorMotion;
+
+    local function MoveIndicator(Instant)
+        if not ActiveTabButton then
+            return;
+        end;
+
+        local X = ActiveTabButton.AbsolutePosition.X - MainSectionInner.AbsolutePosition.X;
+        local W = ActiveTabButton.AbsoluteSize.X;
+
+        if X == IndicatorX and W == IndicatorW then
+            return;
+        end;
+
+        local First = IndicatorX == nil;
+        IndicatorX, IndicatorW = X, W;
+
+        if IndicatorMotion then
+            IndicatorMotion:Cancel();
+            IndicatorMotion = nil;
+        end;
+
+        local Position = UDim2.fromOffset(X, 31);
+        local Size = UDim2.fromOffset(W, 2);
+
+        if Instant or First then
+            TabIndicator.Position = Position;
+            TabIndicator.Size = Size;
+        else
+            IndicatorMotion = Library:Tween(TabIndicator, { Position = Position; Size = Size; }, TabIndicatorTween);
+        end;
+    end;
+
     function Window:SetWindowTitle(Title)
         WindowLabel.Text = Title;
     end;
@@ -3929,6 +4277,18 @@ function Library:CreateWindow(...)
         });
 
         Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = TabButton; });
+
+        TabButton:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
+            if ActiveTabButton == TabButton then
+                MoveIndicator(true);
+            end;
+        end);
+
+        TabButton:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+            if ActiveTabButton == TabButton then
+                MoveIndicator(true);
+            end;
+        end);
 
         local TabButtonLabel = Library:CreateLabel({
             Position = UDim2.new(0, 0, 0, 0);
@@ -3997,17 +4357,44 @@ function Library:CreateWindow(...)
         end;
 
         function Tab:ShowTab()
-            for _, Tab in next, Window.Tabs do
-                Tab:HideTab();
+            local Switching = ActiveTab ~= nil and ActiveTab ~= Tab and Outer.Visible;
+
+            for _, Other in next, Window.Tabs do
+                Other:HideTab();
             end;
 
-            TabButton.BackgroundColor3 = Library.MainColor;
+            ActiveTab = Tab;
+            ActiveTabButton = TabButton;
+
+            Library:Tween(TabButton, { BackgroundColor3 = Library.MainColor; });
             Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'MainColor';
             TabFrame.Visible = true;
+
+            MoveIndicator(false);
+
+            if Switching then
+                SwitchToken = SwitchToken + 1;
+
+                local Token = SwitchToken;
+
+                TabCover.BackgroundTransparency = 0.1;
+                TabCover.Visible = true;
+                TabFrame.Position = UDim2.fromOffset(0, 5);
+
+                Library:Tween(TabFrame, { Position = UDim2.fromOffset(0, 0); }, TabSlide);
+
+                local Fade = Library:Tween(TabCover, { BackgroundTransparency = 1; }, TabCoverTween);
+
+                Fade.Completed:Connect(function()
+                    if Token == SwitchToken then
+                        TabCover.Visible = false;
+                    end;
+                end);
+            end;
         end;
 
         function Tab:HideTab()
-            TabButton.BackgroundColor3 = Library.BackgroundColor;
+            Library:Tween(TabButton, { BackgroundColor3 = Library.BackgroundColor; });
             Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'BackgroundColor';
             TabFrame.Visible = false;
         end;
@@ -4338,7 +4725,6 @@ function Library:CreateWindow(...)
         end;
     end);
 
-    local TransparencyCache = {};
     local Toggled = false;
     local Fading = false;
 
@@ -4403,39 +4789,8 @@ function Library:CreateWindow(...)
             end);
         end;
 
-        for _, Desc in next, Outer:GetDescendants() do
-            local Properties = {};
-
-            if Desc:IsA('ImageLabel') then
-                table.insert(Properties, 'ImageTransparency');
-                table.insert(Properties, 'BackgroundTransparency');
-            elseif Desc:IsA('TextLabel') or Desc:IsA('TextBox') then
-                table.insert(Properties, 'TextTransparency');
-            elseif Desc:IsA('Frame') or Desc:IsA('ScrollingFrame') then
-                table.insert(Properties, 'BackgroundTransparency');
-            elseif Desc:IsA('UIStroke') then
-                table.insert(Properties, 'Transparency');
-            end;
-
-            local Cache = TransparencyCache[Desc];
-
-            if (not Cache) then
-                Cache = {};
-                TransparencyCache[Desc] = Cache;
-            end;
-
-            for _, Prop in next, Properties do
-                if not Cache[Prop] then
-                    Cache[Prop] = Desc[Prop];
-                end;
-
-                if Cache[Prop] == 1 then
-                    continue;
-                end;
-
-                TweenService:Create(Desc, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { [Prop] = Toggled and Cache[Prop] or 1 }):Play();
-            end;
-        end;
+        Library:FadeGui(Outer, Toggled, FadeTime);
+        WindowGlow:SetShown(Toggled, FadeTime);
 
         task.wait(FadeTime);
 
