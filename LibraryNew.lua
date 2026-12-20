@@ -93,7 +93,8 @@ local Library = {
     BackgroundColor = Color3.fromRGB(21, 19, 27);
     AccentColor = Color3.fromRGB(183, 148, 246);
     OutlineColor = Color3.fromRGB(52, 48, 74);
-    RiskColor = Color3.fromRGB(255, 50, 50),
+    RiskColor = Color3.fromRGB(255, 50, 50), -- 'Dangerous' toggles
+    CautionColor = Color3.fromRGB(255, 200, 45), -- 'Risky' toggles
 
     Black = Color3.new(0, 0, 0);
     Font = Enum.Font.Code,
@@ -264,6 +265,11 @@ function Library:CreateGlow(Target, Settings)
 end;
 
 local DropdownTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+local DropdownOpenTween = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+local DropdownCloseTween = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut);
+local DepboxOpenTween = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+local DepboxCloseTween = TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut);
+local DepboxIndent = 14; -- px the contents of a dependency box are moved right so the web has room beside them
 
 local RainbowStep = 0
 local Hue = 0
@@ -2201,6 +2207,27 @@ do
         return Textbox;
     end;
 
+    -- Risk shown on a toggle through its label color: Info.Risk = 'Risky' (yellow, unsafe) or 'Dangerous' (red).
+    -- Info.Risky = true is the old Linoria flag and counts as 'Risky'. Toggle:SetRisk(level or nil) changes it later.
+    local RiskKeys = { Risky = 'CautionColor'; Dangerous = 'RiskColor'; };
+    local RiskNotes = { Risky = 'Risky'; Dangerous = 'Dangerous'; };
+    local RiskAliases = {
+        risky = 'Risky'; unsafe = 'Risky'; caution = 'Risky'; warning = 'Risky'; yellow = 'Risky';
+        dangerous = 'Dangerous'; danger = 'Dangerous'; red = 'Dangerous';
+    };
+
+    local function NormalizeRisk(Value)
+        if Value == true then
+            return 'Risky';
+        end;
+
+        if type(Value) == 'string' then
+            return RiskAliases[Value:lower()];
+        end;
+
+        return nil;
+    end;
+
     function Funcs:AddToggle(Idx, Info)
         assert(Info.Text, 'AddInput: Missing `Text` string.')
 
@@ -2210,7 +2237,7 @@ do
 
             Callback = Info.Callback or function(Value) end;
             Addons = {},
-            Risky = Info.Risky,
+            Risk = NormalizeRisk(Info.Risk or Info.Risky),
         };
 
         local Groupbox = self;
@@ -2276,9 +2303,30 @@ do
             Toggle:Display();
         end;
 
-        if type(Info.Tooltip) == 'string' then
-            Library:AddToolTip(Info.Tooltip, ToggleRegion)
-        end
+        Toggle.Outer = ToggleOuter; -- dependency boxes use it to draw their web up to this toggle
+
+        do
+            local Tip = Info.Tooltip;
+
+            if Toggle.Risk then
+                Tip = RiskNotes[Toggle.Risk] .. (type(Tip) == 'string' and (' - ' .. Tip) or '');
+            end;
+
+            if type(Tip) == 'string' then
+                Library:AddToolTip(Tip, ToggleRegion)
+            end;
+        end;
+
+        function Toggle:SetRisk(Level)
+            Level = NormalizeRisk(Level);
+            Toggle.Risk = Level;
+
+            local Key = Level and RiskKeys[Level] or 'FontColor';
+
+            Library:RemoveFromRegistry(ToggleLabel);
+            ToggleLabel.TextColor3 = Library[Key];
+            Library:AddToRegistry(ToggleLabel, { TextColor3 = Key });
+        end;
 
         function Toggle:Display()
             Library:Tween(ToggleInner, {
@@ -2320,11 +2368,9 @@ do
             end;
         end);
 
-        if Toggle.Risky then
-            Library:RemoveFromRegistry(ToggleLabel)
-            ToggleLabel.TextColor3 = Library.RiskColor
-            Library:AddToRegistry(ToggleLabel, { TextColor3 = 'RiskColor' })
-        end
+        if Toggle.Risk then
+            Toggle:SetRisk(Toggle.Risk);
+        end;
 
         Toggle:Display();
         Groupbox:AddBlank(Info.BlankSize or 5 + 2);
@@ -2878,18 +2924,48 @@ do
             Dropdown:BuildDropdownList();
         end;
 
+        -- The list grows from the field on open and shrinks back into it on close. Opening again mid-close continues
+        -- from the current height. The list only becomes invisible once the close tween has finished.
+        local ListTween = nil;
+
         function Dropdown:OpenDropdown()
-            ListOuter.Size = UDim2.fromOffset(ListSize.X.Offset, 0);
-            ListOuter.Visible = true;
+            if ListTween then
+                ListTween:Cancel();
+                ListTween = nil;
+            end;
+
+            if not ListOuter.Visible then
+                ListOuter.Size = UDim2.fromOffset(ListSize.X.Offset, 0);
+                ListOuter.Visible = true;
+            end;
+
             Library.OpenedFrames[ListOuter] = true;
-            Library:Tween(ListOuter, { Size = ListSize; }, DropdownTween);
-            Library:Tween(DropdownArrow, { Rotation = 180; }, DropdownTween);
+            ListTween = Library:Tween(ListOuter, { Size = ListSize; }, DropdownOpenTween);
+            Library:Tween(DropdownArrow, { Rotation = 180; }, DropdownOpenTween);
         end;
 
         function Dropdown:CloseDropdown()
-            ListOuter.Visible = false;
+            if not Library.OpenedFrames[ListOuter] then
+                return;
+            end;
+
             Library.OpenedFrames[ListOuter] = nil;
-            Library:Tween(DropdownArrow, { Rotation = 0; }, DropdownTween);
+
+            if ListTween then
+                ListTween:Cancel();
+            end;
+
+            local Tween = Library:Tween(ListOuter, { Size = UDim2.fromOffset(ListSize.X.Offset, 0); }, DropdownCloseTween);
+            ListTween = Tween;
+
+            Tween.Completed:Connect(function(State)
+                if ListTween == Tween and State == Enum.PlaybackState.Completed then
+                    ListTween = nil;
+                    ListOuter.Visible = false;
+                end;
+            end);
+
+            Library:Tween(DropdownArrow, { Rotation = 0; }, DropdownCloseTween);
         end;
 
         function Dropdown:OnChanged(Func)
@@ -2924,7 +3000,7 @@ do
 
         DropdownOuter.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
-                if ListOuter.Visible then
+                if Library.OpenedFrames[ListOuter] then
                     Dropdown:CloseDropdown();
                 else
                     Dropdown:OpenDropdown();
@@ -2989,15 +3065,21 @@ do
         return Dropdown;
     end;
 
+    -- Dependency boxes open and close with an animation: the box grows from zero height while its contents fade in
+    -- (and the reverse on close). A thin web (a trunk with one short branch per control) links the box to the toggle
+    -- it depends on. Dependencies on things other than toggles are not supported, as before.
     function Funcs:AddDependencyBox()
         local Depbox = {
             Dependencies = {};
+            Target = nil; -- nil until the first Update, true = open, false = closed
+            Ready = false; -- false while the box is being built: changes then apply instantly instead of animating
         };
-        
+
         local Groupbox = self;
         local Container = Groupbox.Container;
 
         local Holder = Library:Create('Frame', {
+            Name = 'DepboxHolder';
             BackgroundTransparency = 1;
             Size = UDim2.new(1, 0, 0, 0);
             Visible = false;
@@ -3006,7 +3088,9 @@ do
 
         local Frame = Library:Create('Frame', {
             BackgroundTransparency = 1;
-            Size = UDim2.new(1, 0, 1, 0);
+            ClipsDescendants = true;
+            Position = UDim2.fromOffset(DepboxIndent, 0);
+            Size = UDim2.new(1, -DepboxIndent, 1, 0);
             Visible = true;
             Parent = Holder;
         });
@@ -3017,8 +3101,116 @@ do
             Parent = Frame;
         });
 
+        local Progress = Instance.new('NumberValue'); -- 0 closed, 1 open
+        local ProgressTween = nil;
+
+        local TrunkX = 6; -- centre of a toggle's checkbox
+        local WebTransparency = 0.35;
+
+        local function NewWebLine()
+            local Line = Library:Create('Frame', {
+                BackgroundColor3 = Library.AccentColor;
+                BorderSizePixel = 0;
+                Visible = false;
+                ZIndex = 6;
+                Parent = Holder;
+            });
+
+            Library:AddToRegistry(Line, { BackgroundColor3 = 'AccentColor'; });
+
+            return Line;
+        end;
+
+        local Trunk = NewWebLine();
+        local Branches = {};
+
+        -- px between the bottom of the controlling toggle and the top of this box (0 if it is not right above)
+        local function GapAboveBox()
+            local Dependency = Depbox.Dependencies[1];
+            local Outer = Dependency and Dependency[1] and Dependency[1].Outer;
+
+            if not Outer or Outer.Parent ~= Container then
+                return 0;
+            end;
+
+            local Gap, Found = 0, false;
+
+            for _, Child in next, Container:GetChildren() do
+                if Child == Holder then
+                    break;
+                elseif Child == Outer then
+                    Found = true;
+                elseif Found and not Child:IsA('UIListLayout') and Child.Visible then
+                    Gap = Gap + Child.Size.Y.Offset;
+                end;
+            end;
+
+            return (Found and Gap <= 24) and Gap or 0;
+        end;
+
+        local function UpdateWeb(Height, Alpha)
+            local Anchors, Run = {}, 0;
+
+            for _, Child in next, Frame:GetChildren() do
+                if not Child:IsA('UIListLayout') and Child.Visible then
+                    local ChildHeight = Child.Size.Y.Offset;
+
+                    -- one branch per control (toggles, dropdowns, sliders, inputs, buttons); blanks, labels and nested boxes get none
+                    if Child:IsA('Frame') and Child.Name ~= 'DepboxHolder' and ChildHeight >= 12 and #Child:GetChildren() > 0 then
+                        table.insert(Anchors, Run + math.floor(ChildHeight / 2));
+                    end;
+
+                    Run = Run + ChildHeight;
+                end;
+            end;
+
+            local Last = Anchors[#Anchors];
+
+            if Alpha <= 0.001 or not Last then
+                Trunk.Visible = false;
+
+                for _, Branch in next, Branches do
+                    Branch.Visible = false;
+                end;
+
+                return;
+            end;
+
+            local Gap = GapAboveBox();
+            local Transparency = 1 - (1 - WebTransparency) * Alpha;
+
+            Trunk.Position = UDim2.fromOffset(TrunkX, -Gap);
+            Trunk.Size = UDim2.fromOffset(1, math.min(Height, Last + 1) + Gap);
+            Trunk.BackgroundTransparency = Transparency;
+            Trunk.Visible = true;
+
+            for Index, AnchorY in next, Anchors do
+                local Branch = Branches[Index];
+
+                if not Branch then
+                    Branch = NewWebLine();
+                    Branches[Index] = Branch;
+                end;
+
+                Branch.Position = UDim2.fromOffset(TrunkX, AnchorY);
+                Branch.Size = UDim2.fromOffset(DepboxIndent - TrunkX - 1, 1);
+                Branch.BackgroundTransparency = Transparency;
+                Branch.Visible = AnchorY < Height; -- a branch appears once the box has grown down to it
+            end;
+
+            for Index = #Anchors + 1, #Branches do
+                Branches[Index].Visible = false;
+            end;
+        end;
+
         function Depbox:Resize()
-            Holder.Size = UDim2.new(1, 0, 0, Layout.AbsoluteContentSize.Y);
+            local Alpha = Progress.Value;
+            local Height = math.floor(Layout.AbsoluteContentSize.Y * Alpha + 0.5);
+
+            Holder.Size = UDim2.new(1, 0, 0, Height);
+            Holder.Visible = (Depbox.Target == true) or Alpha > 0.001;
+
+            UpdateWeb(Height, Alpha);
             Groupbox:Resize();
         end;
 
@@ -3026,23 +3218,51 @@ do
             Depbox:Resize();
         end);
 
-        Holder:GetPropertyChangedSignal('Visible'):Connect(function()
+        Progress:GetPropertyChangedSignal('Value'):Connect(function()
             Depbox:Resize();
         end);
 
         function Depbox:Update()
+            local Show = true;
+
             for _, Dependency in next, Depbox.Dependencies do
                 local Elem = Dependency[1];
                 local Value = Dependency[2];
 
                 if Elem.Type == 'Toggle' and Elem.Value ~= Value then
-                    Holder.Visible = false;
-                    Depbox:Resize();
-                    return;
+                    Show = false;
+                    break;
                 end;
             end;
 
+            -- called for every toggle change in the whole UI, so only act when this box's state actually flips
+            if Show == Depbox.Target then
+                Depbox:Resize();
+                return;
+            end;
+
+            Depbox.Target = Show;
+
+            if ProgressTween then
+                ProgressTween:Cancel();
+                ProgressTween = nil;
+            end;
+
+            if not Depbox.Ready then
+                Progress.Value = Show and 1 or 0;
+                Depbox:Resize();
+                return;
+            end;
+
             Holder.Visible = true;
+
+            if Show then
+                Library:FadeGui(Frame, true, 0.28);
+            else
+                Library:FadeGui(Frame, false, 0.18);
+            end;
+
+            ProgressTween = Library:Tween(Progress, { Value = Show and 1 or 0; }, Show and DepboxOpenTween or DepboxCloseTween);
             Depbox:Resize();
         end;
 
@@ -3054,7 +3274,12 @@ do
             end;
 
             Depbox.Dependencies = Dependencies;
+
+            -- first state is applied instantly; only later changes animate
+            Depbox.Ready = false;
+            Depbox.Target = nil;
             Depbox:Update();
+            Depbox.Ready = true;
         end;
 
         Depbox.Container = Frame;
@@ -3476,7 +3701,7 @@ function Library:CloseOpenedFramesIn(Gui)
 end;
 
 function Library:SetTheme(Theme)
-    for _, Key in next, { 'FontColor', 'MainColor', 'BackgroundColor', 'AccentColor', 'OutlineColor', 'RiskColor' } do
+    for _, Key in next, { 'FontColor', 'MainColor', 'BackgroundColor', 'AccentColor', 'OutlineColor', 'RiskColor', 'CautionColor' } do
         if typeof(Theme[Key]) == 'Color3' then
             Library[Key] = Theme[Key];
         end;
@@ -4094,10 +4319,10 @@ function Library:CreateWindow(...)
     });
 
     local WindowLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 7, 0, 0);
-        Size = UDim2.new(0, 0, 0, 25);
+        Position = UDim2.new(0, 0, 0, 0);
+        Size = UDim2.new(1, 0, 0, 25);
         Text = Config.Title or '';
-        TextXAlignment = Enum.TextXAlignment.Left;
+        TextXAlignment = Enum.TextXAlignment.Center;
         ZIndex = 1;
         Parent = Inner;
     });
