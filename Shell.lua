@@ -17,7 +17,13 @@
 --   The ticked elements are joined with ' / ' in the fixed order Title / FPS / Ping / Game / Build, whichever was ticked first.
 --   While Takeover is on, Shell owns the watermark text, so outside Library:SetWatermark calls (the example's FPS loop) are ignored.
 --   Set Enabled = true if you only call Library:SetWatermarkVisibility after Shell.Create.
--- TaskbarOffset = pixels between the top screen edge and the taskbar (default 10).
+-- TaskbarOffset = pixels between the top screen edge and the taskbar (default 10). TaskbarAnimate = false stops the outline turning.
+--
+-- Appearance (glow, background dim, background blur): pass SettingsTab = <your 'UI Settings' tab> (or SettingsGroupbox = <a groupbox>)
+--   and the controls appear there; without either they go into the Config window. Option ids: ShellGlow, ShellGlowAccent,
+--   ShellGlowColor, ShellGlowStrength, ShellGlowSize, ShellDim, ShellDimAmount, ShellBlur, ShellBlurSize (SaveManager saves them).
+--   GlowTargets = { frame, ... } adds the glow to extra frames, for example the main window's outer frame.
+--   Shell.Appearance:AttachGlow(frame, { Radius = 0; }) does the same at runtime.
 
 local Players = game:GetService('Players');
 local RunService = game:GetService('RunService');
@@ -1538,6 +1544,309 @@ function Module.Create(Library, Config)
         end);
     end;
 
+    -- < Appearance: glow, background dim and blur >
+    -- The glow is nested transparent rings whose thin strokes fade outward: no image asset, and it follows square or rounded frames alike.
+    -- Shell.Appearance:AttachGlow(frame, { Radius = cornerRadiusInPixels; Boost = strengthFactor; ZIndex = n }) puts it on any other frame.
+
+    local Lighting = game:GetService('Lighting');
+
+    local Appearance = {
+        Glow = { Enabled = true; UseAccent = true; Color = Library.AccentColor; Strength = 0.6; Size = 10; };
+        Dim = { Enabled = false; Amount = 0.35; };
+        Blur = { Enabled = false; Size = 12; };
+        MenuOpen = (Library.MenuOpen == true);
+        Handles = {};
+    };
+
+    local GlowRings, GlowFalloff, GlowPeak = 8, 2, 0.6; -- GlowPeak is the opacity of the innermost ring at 100% strength
+    local GlowInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+    local BackdropInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+
+    local function GlowColor()
+        if Appearance.Glow.UseAccent then
+            return Library.AccentColor;
+        end;
+
+        return Appearance.Glow.Color;
+    end;
+
+    function Appearance:AttachGlow(Target, Options)
+        if typeof(Target) ~= 'Instance' or not Target:IsA('GuiObject') then
+            return nil;
+        end;
+
+        -- a layout object would treat the rings as list items
+        if Target:FindFirstChildWhichIsA('UIGridStyleLayout') then
+            return nil;
+        end;
+
+        Options = Options or {};
+
+        local Handle = {
+            Target = Target;
+            Radius = Options.Radius or 0;
+            Boost = Options.Boost or 1;
+            Shown = true;
+            Rings = {};
+        };
+
+        for Idx = 1, GlowRings do
+            local Frame = Library:Create('Frame', {
+                Active = false;
+                BackgroundTransparency = 1;
+                BorderSizePixel = 0;
+                Name = 'Glow';
+                Visible = Appearance.Glow.Enabled;
+                ZIndex = Options.ZIndex or Target.ZIndex;
+                Parent = Target;
+            });
+
+            local Corner = Library:Create('UICorner', { Parent = Frame; });
+
+            local Stroke = Library:Create('UIStroke', {
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+                LineJoinMode = Enum.LineJoinMode.Round;
+                Transparency = 1;
+                Parent = Frame;
+            });
+
+            Handle.Rings[Idx] = { Frame = Frame; Corner = Corner; Stroke = Stroke; };
+        end;
+
+        function Handle:Apply(Info)
+            local Settings = Appearance.Glow;
+            local Lit = Settings.Enabled and Handle.Shown;
+            local Thickness = math.max(Settings.Size, 1) / GlowRings;
+            local Peak = GlowPeak * Settings.Strength * Handle.Boost;
+            local Color = GlowColor();
+
+            for Idx, Ring in next, Handle.Rings do
+                local Offset = (Idx - 1) * Thickness;
+                local Opacity = Peak * (1 - (Idx - 0.5) / GlowRings) ^ GlowFalloff;
+                local Transparency = Lit and (1 - Opacity) or 1;
+
+                if Settings.Enabled then
+                    Ring.Frame.Visible = true;
+                end;
+
+                Ring.Frame.Position = UDim2.fromOffset(-Offset, -Offset);
+                Ring.Frame.Size = UDim2.new(1, Offset * 2, 1, Offset * 2);
+                Ring.Corner.CornerRadius = UDim.new(0, Handle.Radius + Offset);
+                Ring.Stroke.Thickness = Thickness;
+                Ring.Stroke.Color = Color;
+
+                if Info then
+                    Library:Tween(Ring.Stroke, { Transparency = Transparency; }, Info);
+                else
+                    Ring.Stroke.Transparency = Transparency;
+                end;
+            end;
+
+            if not Settings.Enabled then
+                local function Hide()
+                    if not Appearance.Glow.Enabled then
+                        for _, Ring in next, Handle.Rings do
+                            Ring.Frame.Visible = false;
+                        end;
+                    end;
+                end;
+
+                if Info then
+                    task.delay(Info.Time, Hide);
+                else
+                    Hide();
+                end;
+            end;
+        end;
+
+        function Handle:SetShown(State, Info)
+            Handle.Shown = (not not State);
+            Handle:Apply(Info);
+        end;
+
+        function Handle:Destroy()
+            Appearance.Handles[Handle] = nil;
+
+            for _, Ring in next, Handle.Rings do
+                Ring.Frame:Destroy();
+            end;
+
+            Handle.Rings = {};
+        end;
+
+        Target.Destroying:Connect(function()
+            Appearance.Handles[Handle] = nil;
+        end);
+
+        Appearance.Handles[Handle] = true;
+        Handle:Apply();
+
+        return Handle;
+    end;
+
+    function Appearance:RefreshGlow(Info)
+        for Handle in next, Appearance.Handles do
+            Handle:Apply(Info);
+        end;
+    end;
+
+    -- Dim and blur follow the main menu: they fade in when it opens and out when it closes.
+    local DimGui = Instance.new('ScreenGui');
+    ProtectGui(DimGui);
+
+    DimGui.Name = 'LinoriaDim';
+    DimGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
+    DimGui.ResetOnSpawn = false;
+    DimGui.IgnoreGuiInset = true;
+    -- one step under the library's own gui, so the menu stays above the dim
+    DimGui.DisplayOrder = ((typeof(Library.ScreenGui) == 'Instance') and Library.ScreenGui.DisplayOrder or 0) - 1;
+    DimGui.Parent = CoreGui;
+
+    local DimFrame = Library:Create('Frame', {
+        Active = false;
+        BackgroundColor3 = Color3.new(0, 0, 0);
+        BackgroundTransparency = 1;
+        BorderSizePixel = 0;
+        Size = UDim2.fromScale(1, 1);
+        Parent = DimGui;
+    });
+
+    local BlurObject = nil;
+    local BlurToken = 0;
+
+    function Appearance:ApplyBackdrop(Instant)
+        local Open = Appearance.MenuOpen;
+        local DimTarget = (Open and Appearance.Dim.Enabled) and (1 - Appearance.Dim.Amount) or 1;
+        local BlurTarget = (Open and Appearance.Blur.Enabled) and Appearance.Blur.Size or 0;
+
+        if Instant then
+            DimFrame.BackgroundTransparency = DimTarget;
+        else
+            TweenService:Create(DimFrame, BackdropInfo, { BackgroundTransparency = DimTarget; }):Play();
+        end;
+
+        if BlurTarget > 0 and not BlurObject then
+            BlurObject = Instance.new('BlurEffect');
+            BlurObject.Name = 'LinoriaBlur';
+            BlurObject.Size = 0;
+            BlurObject.Parent = Lighting;
+        end;
+
+        if BlurObject then
+            BlurToken = BlurToken + 1;
+
+            local Token = BlurToken;
+
+            if BlurTarget > 0 then
+                BlurObject.Enabled = true;
+            end;
+
+            if Instant then
+                BlurObject.Size = BlurTarget;
+            else
+                TweenService:Create(BlurObject, BackdropInfo, { Size = BlurTarget; }):Play();
+            end;
+
+            if BlurTarget == 0 then
+                task.delay(Instant and 0 or BackdropInfo.Time, function()
+                    if Token == BlurToken and BlurObject then
+                        BlurObject.Enabled = false;
+                    end;
+                end);
+            end;
+        end;
+    end;
+
+    -- Reads the Toggles and Options the settings controls create, so a loaded config applies through the same path.
+    function Appearance:ReadSettings()
+        local function Flag(Name, Default)
+            local Toggle = Toggles and Toggles[Name];
+
+            if Toggle ~= nil and type(Toggle.Value) == 'boolean' then
+                return Toggle.Value;
+            end;
+
+            return Default;
+        end;
+
+        local function Amount(Name, Default, Min, Max)
+            local Option = Options and Options[Name];
+
+            if Option ~= nil and type(Option.Value) == 'number' and Option.Value == Option.Value then
+                return math.clamp(Option.Value, Min, Max);
+            end;
+
+            return Default;
+        end;
+
+        local Glow, Dim, Blur = Appearance.Glow, Appearance.Dim, Appearance.Blur;
+        local WasEnabled = Glow.Enabled;
+
+        Glow.Enabled = Flag('ShellGlow', Glow.Enabled);
+        Glow.UseAccent = Flag('ShellGlowAccent', Glow.UseAccent);
+
+        local Picked = Options and Options.ShellGlowColor;
+
+        if Picked ~= nil and typeof(Picked.Value) == 'Color3' then
+            Glow.Color = Picked.Value;
+        end;
+
+        Glow.Strength = Amount('ShellGlowStrength', Glow.Strength * 100, 0, 100) / 100;
+        Glow.Size = Amount('ShellGlowSize', Glow.Size, 2, 24);
+
+        Dim.Enabled = Flag('ShellDim', Dim.Enabled);
+        Dim.Amount = Amount('ShellDimAmount', Dim.Amount * 100, 0, 90) / 100;
+
+        Blur.Enabled = Flag('ShellBlur', Blur.Enabled);
+        Blur.Size = Amount('ShellBlurSize', Blur.Size, 0, 40);
+
+        -- sliders update the rings instantly while dragging, the on/off switch fades
+        Appearance:RefreshGlow((WasEnabled ~= Glow.Enabled) and GlowInfo or nil);
+        Appearance:ApplyBackdrop();
+    end;
+
+    local function OnBackdropMenu(State)
+        Appearance.MenuOpen = (State == true);
+        Appearance:ApplyBackdrop();
+    end;
+
+    if type(Library.MenuListeners) == 'table' then
+        table.insert(Library.MenuListeners, OnBackdropMenu);
+
+        table.insert(Shell.Cleanups, function()
+            local Idx = table.find(Library.MenuListeners, OnBackdropMenu);
+
+            if Idx then
+                table.remove(Library.MenuListeners, Idx);
+            end;
+        end);
+    end;
+
+    table.insert(Shell.Cleanups, function()
+        DimGui:Destroy();
+
+        if BlurObject then
+            BlurObject:Destroy();
+        end;
+    end);
+
+    -- glow color follows the accent when a theme change moves it
+    do
+        local LastAccent = Library.AccentColor;
+
+        Track(RunService.Heartbeat:Connect(function()
+            if Library.AccentColor ~= LastAccent then
+                LastAccent = Library.AccentColor;
+
+                if Appearance.Glow.UseAccent then
+                    Appearance:RefreshGlow();
+                end;
+            end;
+        end));
+    end;
+
+    Appearance:ApplyBackdrop(true);
+
     -- < Taskbar >
 
     local HideWithMenu = Config.HideWithMenu ~= false;
@@ -1554,8 +1863,12 @@ function Module.Create(Library, Config)
     TaskbarGui.Enabled = false;
     TaskbarGui.Parent = CoreGui;
 
-    local ButtonSize, Gap, Pad, DividerGap, ArrowWidth = 34, 2, 6, 9, 14;
+    local ButtonSize, Gap, Pad, DividerGap, ArrowWidth, ArrowGap = 34, 3, 6, 12, 16, 2;
+    local BarRadius, ButtonRadius = 12, 9;
     local TopOffset = tonumber(Config.TaskbarOffset) or 10; -- pixels between the top screen edge and the taskbar
+    local OutlineTransparency = 0.55;
+    local ButtonInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+    local PressInfo = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
 
     -- < Watermark >
 
@@ -1772,7 +2085,7 @@ function Module.Create(Library, Config)
     };
 
     local function SlotWidth(Index)
-        return ButtonSize + (Entries[Index].Arrow and ArrowWidth or 0);
+        return ButtonSize + (Entries[Index].Arrow and (ArrowGap + ArrowWidth) or 0);
     end;
 
     -- the menu button sits apart from the window buttons, with a divider in the gap
@@ -1790,12 +2103,11 @@ function Module.Create(Library, Config)
         return X;
     end;
 
-    local BarWidth = SlotX(#Entries) + SlotWidth(#Entries) + Pad + 2;
-    local BarHeight = Pad * 2 + ButtonSize + 4;
+    local BarWidth = SlotX(#Entries) + SlotWidth(#Entries) + Pad;
+    local BarHeight = Pad * 2 + ButtonSize;
 
     local ShownPosition = UDim2.new(0.5, 0, 0, TopOffset);
     local HiddenPosition = UDim2.new(0.5, 0, 0, TopOffset - 28);
-    local ShadowTransparency = 0.6;
 
     local Holder = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0.5, 0);
@@ -1806,19 +2118,9 @@ function Module.Create(Library, Config)
         Parent = TaskbarGui;
     });
 
-    local Shadow = Library:Create('Frame', {
-        BackgroundColor3 = Color3.new(0, 0, 0);
-        BackgroundTransparency = 1;
-        BorderSizePixel = 0;
-        Position = UDim2.fromOffset(0, 3);
-        Size = UDim2.fromScale(1, 1);
-        ZIndex = 1;
-        Parent = Holder;
-    });
-
-    -- CanvasGroup so the whole bar fades as one piece
+    -- CanvasGroup so the whole bar fades as one piece, and so everything inside is clipped to the rounded corners
     local Bar = Library:Create('CanvasGroup', {
-        BackgroundColor3 = Color3.new(0, 0, 0);
+        BackgroundTransparency = 1;
         BorderSizePixel = 0;
         GroupTransparency = 1;
         Size = UDim2.fromScale(1, 1);
@@ -1826,43 +2128,39 @@ function Module.Create(Library, Config)
         Parent = Holder;
     });
 
-    local BarInner = Library:Create('Frame', {
+    Library:Create('UICorner', { CornerRadius = UDim.new(0, BarRadius); Parent = Bar; });
+
+    local BarBack = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.OutlineColor;
-        BorderMode = Enum.BorderMode.Inset;
-        Position = UDim2.new(0, 1, 0, 1);
-        Size = UDim2.new(1, -2, 1, -2);
+        BorderSizePixel = 0;
+        Size = UDim2.fromScale(1, 1);
         ZIndex = 3;
         Parent = Bar;
     });
 
-    Library:AddToRegistry(BarInner, {
-        BackgroundColor3 = 'MainColor';
-        BorderColor3 = 'OutlineColor';
-    });
+    Library:AddToRegistry(BarBack, { BackgroundColor3 = 'MainColor'; });
 
     Library:Create('UIGradient', {
         Color = ColorSequence.new({
             ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(176, 176, 176))
         });
         Rotation = 90;
-        Parent = BarInner;
+        Parent = BarBack;
     });
 
-    -- accent glow under the top line
+    -- soft accent wash under the top line
     local BarGlow = Library:Create('Frame', {
         BackgroundColor3 = Library.AccentColor;
         BorderSizePixel = 0;
-        Position = UDim2.new(0, 0, 0, 2);
-        Size = UDim2.new(1, 0, 0, 14);
+        Size = UDim2.new(1, 0, 0, 18);
         ZIndex = 3;
-        Parent = BarInner;
+        Parent = BarBack;
     });
 
     Library:Create('UIGradient', {
         Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.82),
+            NumberSequenceKeypoint.new(0, 0.8),
             NumberSequenceKeypoint.new(1, 1),
         });
         Rotation = 90;
@@ -1876,7 +2174,7 @@ function Module.Create(Library, Config)
         BorderSizePixel = 0;
         Size = UDim2.new(1, 0, 0, 2);
         ZIndex = 4;
-        Parent = BarInner;
+        Parent = BarBack;
     });
 
     local BarLineGradient = Library:Create('UIGradient', {
@@ -1888,20 +2186,62 @@ function Module.Create(Library, Config)
         Color = function() return Library:GetAccentSequence(); end;
     });
 
+    -- thin accent outline, drawn outside the clipped bar; it fades with the bar and turns slowly
+    local Outline = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        BorderSizePixel = 0;
+        Size = UDim2.fromScale(1, 1);
+        ZIndex = 8;
+        Parent = Holder;
+    });
+
+    Library:Create('UICorner', { CornerRadius = UDim.new(0, BarRadius); Parent = Outline; });
+
+    local OutlineStroke = Library:Create('UIStroke', {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+        Color = Color3.new(1, 1, 1);
+        Thickness = 1;
+        Transparency = 1;
+        Parent = Outline;
+    });
+
+    local OutlineGradient = Library:Create('UIGradient', {
+        Color = Library:GetAccentSequence();
+        Parent = OutlineStroke;
+    });
+
+    Library:AddToRegistry(OutlineGradient, {
+        Color = function() return Library:GetAccentSequence(); end;
+    });
+
+    local TaskbarGlow = Appearance:AttachGlow(Holder, { Radius = BarRadius; ZIndex = 1; });
+
+    if TaskbarGlow then
+        TaskbarGlow:SetShown(false);
+    end;
+
+    if Config.TaskbarAnimate ~= false then
+        Track(RunService.RenderStepped:Connect(function()
+            if TaskbarGui.Enabled then
+                OutlineGradient.Rotation = (os.clock() * 30) % 360;
+            end;
+        end));
+    end;
+
     local Divider = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0.5, 0.5);
         BackgroundColor3 = Library.OutlineColor;
         BorderSizePixel = 0;
-        Position = UDim2.fromOffset(SlotX(1) + ButtonSize + math.floor((Gap + DividerGap) / 2), Pad + 1 + ButtonSize / 2);
-        Size = UDim2.fromOffset(1, ButtonSize - 4);
+        Position = UDim2.new(0, SlotX(1) + ButtonSize + math.floor((Gap + DividerGap) / 2), 0.5, 0);
+        Size = UDim2.fromOffset(1, ButtonSize - 8);
         ZIndex = 4;
-        Parent = BarInner;
+        Parent = Bar;
     });
 
     Library:Create('UIGradient', {
         Transparency = NumberSequence.new({
             NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(0.5, 0.2),
             NumberSequenceKeypoint.new(1, 1),
         });
         Rotation = 90;
@@ -1910,11 +2250,12 @@ function Module.Create(Library, Config)
 
     Library:AddToRegistry(Divider, { BackgroundColor3 = 'OutlineColor'; });
 
-    -- Icons are drawn from sharp frames on an 18x18 canvas, so they need no asset ids.
-    -- Config.IconImages = { UI = 'rbxassetid://...' } swaps any of them for an image.
-    local function Block(Canvas, Add, X, Y, W, H, Transparency)
+    -- Icons are drawn on a 20x20 canvas from rounded frames, circles and rounded strokes, so they stay smooth at any scale
+    -- and need no asset ids. Config.IconImages = { UI = 'rbxassetid://...' } swaps any of them for an image.
+    local function IconFill(Canvas, Add, X, Y, W, H, Radius, Transparency)
         local Frame = Library:Create('Frame', {
             BackgroundColor3 = Library.FontColor;
+            BackgroundTransparency = Transparency or 0;
             BorderSizePixel = 0;
             Position = UDim2.fromOffset(X, Y);
             Size = UDim2.fromOffset(W, H);
@@ -1922,90 +2263,133 @@ function Module.Create(Library, Config)
             Parent = Canvas;
         });
 
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius or 0); Parent = Frame; });
         Add(Frame, 'BackgroundColor3');
-
-        if Transparency then
-            Frame.BackgroundTransparency = Transparency;
-        end;
 
         return Frame;
     end;
 
-    local function Outline(Canvas, Add, X, Y, W, H, T)
-        Block(Canvas, Add, X, Y, W, T);
-        Block(Canvas, Add, X, Y + H - T, W, T);
-        Block(Canvas, Add, X, Y, T, H);
-        Block(Canvas, Add, X + W - T, Y, T, H);
+    local function IconPill(Canvas, Add, X, Y, W, H, Transparency)
+        return IconFill(Canvas, Add, X, Y, W, H, math.min(W, H) / 2, Transparency);
+    end;
+
+    -- X, Y, W, H is the outer edge of the outline; a UIStroke is drawn outside its frame, so the frame sits Thickness inside it
+    local function IconRing(Canvas, Add, X, Y, W, H, Radius, Thickness, Transparency)
+        local Frame = Library:Create('Frame', {
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(X + Thickness, Y + Thickness);
+            Size = UDim2.fromOffset(W - Thickness * 2, H - Thickness * 2);
+            ZIndex = 7;
+            Parent = Canvas;
+        });
+
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, math.max(Radius - Thickness, 0)); Parent = Frame; });
+
+        local Stroke = Library:Create('UIStroke', {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+            Color = Library.FontColor;
+            Thickness = Thickness;
+            Transparency = Transparency or 0;
+            Parent = Frame;
+        });
+
+        Add(Stroke, 'Color');
+
+        return Frame;
+    end;
+
+    -- rounded-cap line; the cap centers sit on the two end points
+    local function IconLine(Canvas, Add, X1, Y1, X2, Y2, Thickness, Transparency)
+        local DX, DY = X2 - X1, Y2 - Y1;
+
+        local Frame = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0.5, 0.5);
+            BackgroundColor3 = Library.FontColor;
+            BackgroundTransparency = Transparency or 0;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset((X1 + X2) / 2, (Y1 + Y2) / 2);
+            Rotation = math.deg(math.atan2(DY, DX));
+            Size = UDim2.fromOffset(math.sqrt(DX * DX + DY * DY) + Thickness, Thickness);
+            ZIndex = 7;
+            Parent = Canvas;
+        });
+
+        Library:Create('UICorner', { CornerRadius = UDim.new(0.5, 0); Parent = Frame; });
+        Add(Frame, 'BackgroundColor3');
+
+        return Frame;
+    end;
+
+    -- top half of a rounded block (shoulders)
+    local function IconDome(Canvas, Add, X, Y, W, H, Transparency)
+        local Clip = Library:Create('Frame', {
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            ClipsDescendants = true;
+            Position = UDim2.fromOffset(X, Y);
+            Size = UDim2.fromOffset(W, H);
+            ZIndex = 7;
+            Parent = Canvas;
+        });
+
+        return IconFill(Clip, Add, 0, 0, W, H * 2, math.min(W, H * 2) / 2, Transparency);
     end;
 
     local IconBuilders = {
-        -- window with a title bar and two panes
+        -- window with a title bar, a sidebar and content lines
         UI = function(Canvas, Add)
-            Outline(Canvas, Add, 1, 2, 16, 14, 1);
-            Block(Canvas, Add, 1, 2, 16, 4);
-            Block(Canvas, Add, 3, 8, 4, 6);
-            Block(Canvas, Add, 9, 8, 6, 2);
-            Block(Canvas, Add, 9, 12, 6, 2);
+            IconRing(Canvas, Add, 1, 2, 18, 16, 4, 1.5);
+            IconPill(Canvas, Add, 1, 6.75, 18, 1.5);
+            IconPill(Canvas, Add, 7, 7, 1.5, 11);
+            IconPill(Canvas, Add, 10.5, 10, 5.5, 1.5);
+            IconPill(Canvas, Add, 10.5, 13.25, 3.5, 1.5, 0.45);
         end;
 
         -- corner brackets around a figure
         ESP = function(Canvas, Add)
-            local L, T, R, B, Len, Th = 1, 1, 17, 17, 5, 2;
+            IconPill(Canvas, Add, 1, 1, 6, 1.75);
+            IconPill(Canvas, Add, 1, 1, 1.75, 6);
+            IconPill(Canvas, Add, 13, 1, 6, 1.75);
+            IconPill(Canvas, Add, 17.25, 1, 1.75, 6);
+            IconPill(Canvas, Add, 1, 17.25, 6, 1.75);
+            IconPill(Canvas, Add, 1, 13, 1.75, 6);
+            IconPill(Canvas, Add, 13, 17.25, 6, 1.75);
+            IconPill(Canvas, Add, 17.25, 13, 1.75, 6);
 
-            Block(Canvas, Add, L, T, Len, Th);
-            Block(Canvas, Add, L, T, Th, Len);
-            Block(Canvas, Add, R - Len, T, Len, Th);
-            Block(Canvas, Add, R - Th, T, Th, Len);
-            Block(Canvas, Add, L, B - Th, Len, Th);
-            Block(Canvas, Add, L, B - Len, Th, Len);
-            Block(Canvas, Add, R - Len, B - Th, Len, Th);
-            Block(Canvas, Add, R - Th, B - Len, Th, Len);
-
-            Block(Canvas, Add, 7, 4, 4, 4);
-            Block(Canvas, Add, 5, 9, 8, 5);
+            IconFill(Canvas, Add, 8, 5, 4, 4, 2);
+            IconFill(Canvas, Add, 6, 10, 8, 5, 2.5);
         end;
 
-        -- three sliders
+        -- three sliders with round knobs
         Config = function(Canvas, Add)
-            for _, At in next, { { 3, 4 }, { 9, 11 }, { 15, 7 } } do
-                Block(Canvas, Add, 1, At[1] - 1, 16, 2, 0.5);
-                Block(Canvas, Add, At[2], At[1] - 3, 3, 6);
+            for _, Row in next, { { 4, 13 }, { 10, 6 }, { 16, 11 } } do
+                IconPill(Canvas, Add, 1, Row[1] - 0.75, 18, 1.5, 0.5);
+                IconFill(Canvas, Add, Row[2] - 2.5, Row[1] - 2.5, 5, 5, 2.5);
             end;
         end;
 
-        -- prompt chevron and cursor
+        -- terminal: prompt chevron and cursor in a rounded screen
         Console = function(Canvas, Add)
-            for _, Arm in next, { { 7, 6, 45 }, { 7, 12, -45 } } do
-                local Frame = Library:Create('Frame', {
-                    AnchorPoint = Vector2.new(0.5, 0.5);
-                    BackgroundColor3 = Library.FontColor;
-                    BorderSizePixel = 0;
-                    Position = UDim2.fromOffset(Arm[1], Arm[2]);
-                    Rotation = Arm[3];
-                    Size = UDim2.fromOffset(9, 2);
-                    ZIndex = 7;
-                    Parent = Canvas;
-                });
-
-                Add(Frame, 'BackgroundColor3');
-            end;
-
-            Block(Canvas, Add, 11, 13, 6, 2);
+            IconRing(Canvas, Add, 1, 3, 18, 14, 4, 1.5);
+            IconLine(Canvas, Add, 5.5, 7.5, 8.5, 10, 1.6);
+            IconLine(Canvas, Add, 8.5, 10, 5.5, 12.5, 1.6);
+            IconPill(Canvas, Add, 10.5, 12, 4.5, 1.6);
         end;
 
-        -- head and shoulders
+        -- two figures, the one behind dimmed
         Players = function(Canvas, Add)
-            Block(Canvas, Add, 6, 1, 6, 6);
-            Block(Canvas, Add, 5, 8, 8, 2);
-            Block(Canvas, Add, 3, 10, 12, 7);
+            IconFill(Canvas, Add, 12.5, 4, 4.5, 4.5, 2.25, 0.5);
+            IconDome(Canvas, Add, 11, 10.5, 8, 6.5, 0.5);
+            IconFill(Canvas, Add, 4.5, 2.5, 6, 6, 3);
+            IconDome(Canvas, Add, 2, 10, 11, 7);
         end;
 
-        -- label strip with text bars
+        -- label strip with text
         Watermark = function(Canvas, Add)
-            Outline(Canvas, Add, 1, 4, 16, 10, 1);
-            Block(Canvas, Add, 3, 6, 7, 2);
-            Block(Canvas, Add, 11, 6, 4, 2, 0.5);
-            Block(Canvas, Add, 3, 10, 12, 2, 0.5);
+            IconRing(Canvas, Add, 1, 5, 18, 10, 5, 1.5);
+            IconPill(Canvas, Add, 5, 9.25, 5.5, 1.5);
+            IconPill(Canvas, Add, 11.75, 9.25, 3.25, 1.5, 0.5);
         end;
     };
 
@@ -2015,78 +2399,62 @@ function Module.Create(Library, Config)
         local Frame = Library:Create('Frame', {
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
-            Position = UDim2.fromOffset(SlotX(Index), Pad + 1);
+            Position = UDim2.fromOffset(SlotX(Index), Pad);
             Size = UDim2.fromOffset(ButtonSize, ButtonSize);
             ZIndex = 4;
-            Parent = BarInner;
+            Parent = Bar;
         });
 
+        local function BackColor()
+            return Button.Active and Library.AccentColor or Library.FontColor;
+        end;
+
         local Back = Library:Create('Frame', {
-            BackgroundColor3 = Library.BackgroundColor;
+            BackgroundColor3 = BackColor();
             BackgroundTransparency = 1;
-            BorderColor3 = Library.OutlineColor;
-            BorderMode = Enum.BorderMode.Inset;
+            BorderSizePixel = 0;
             Size = UDim2.fromScale(1, 1);
             ZIndex = 4;
             Parent = Frame;
         });
 
-        Library:Create('UIGradient', {
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
-            });
-            Rotation = 90;
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, ButtonRadius); Parent = Back; });
+
+        local BackStroke = Library:Create('UIStroke', {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+            Color = Library.AccentColor;
+            Thickness = 1;
+            Transparency = 1;
             Parent = Back;
         });
 
-        Library:AddToRegistry(Back, {
-            BackgroundColor3 = 'BackgroundColor';
-            BorderColor3 = 'OutlineColor';
-        });
+        Library:AddToRegistry(Back, { BackgroundColor3 = BackColor; });
+        Library:AddToRegistry(BackStroke, { Color = 'AccentColor'; });
 
-        local Glow = Library:Create('Frame', {
-            BackgroundColor3 = Library.AccentColor;
-            BackgroundTransparency = 1;
-            BorderSizePixel = 0;
-            Size = UDim2.fromScale(1, 1);
-            ZIndex = 5;
-            Parent = Frame;
-        });
-
-        Library:Create('UIGradient', {
-            Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0.55),
-                NumberSequenceKeypoint.new(1, 1),
-            });
-            Rotation = -90;
-            Parent = Glow;
-        });
-
-        Library:AddToRegistry(Glow, { BackgroundColor3 = 'AccentColor'; });
-
-        local Underline = Library:Create('Frame', {
+        -- active marker under the icon
+        local Indicator = Library:Create('Frame', {
             AnchorPoint = Vector2.new(0.5, 1);
             BackgroundColor3 = Library.AccentColor;
             BorderSizePixel = 0;
-            Position = UDim2.new(0.5, 0, 1, 0);
+            Position = UDim2.new(0.5, 0, 1, -3);
             Size = UDim2.fromOffset(0, 2);
             ZIndex = 6;
             Parent = Frame;
         });
 
-        Library:AddToRegistry(Underline, { BackgroundColor3 = 'AccentColor'; });
-
-        local CanvasRest = UDim2.new(0.5, 0, 0.5, -1);
+        Library:Create('UICorner', { CornerRadius = UDim.new(0.5, 0); Parent = Indicator; });
+        Library:AddToRegistry(Indicator, { BackgroundColor3 = 'AccentColor'; });
 
         local Canvas = Library:Create('Frame', {
             AnchorPoint = Vector2.new(0.5, 0.5);
             BackgroundTransparency = 1;
-            Position = CanvasRest;
-            Size = UDim2.fromOffset(18, 18);
+            Position = UDim2.new(0.5, 0, 0.5, -1);
+            Size = UDim2.fromOffset(20, 20);
             ZIndex = 6;
             Parent = Frame;
         });
+
+        local Scale = Library:Create('UIScale', { Scale = 1; Parent = Canvas; });
 
         local function StateColor()
             if Button.Active then
@@ -2095,7 +2463,7 @@ function Module.Create(Library, Config)
                 return Library.FontColor;
             end;
 
-            return Library.FontColor:Lerp(Library.MainColor, 0.4);
+            return Library.FontColor:Lerp(Library.MainColor, 0.35);
         end;
 
         local function Add(Part, Property)
@@ -2112,7 +2480,7 @@ function Module.Create(Library, Config)
                 BackgroundTransparency = 1;
                 Image = Image;
                 Position = UDim2.fromScale(0.5, 0.5);
-                Size = UDim2.fromOffset(18, 18);
+                Size = UDim2.fromOffset(20, 20);
                 ZIndex = 7;
                 Parent = Canvas;
             }), 'ImageColor3');
@@ -2121,12 +2489,17 @@ function Module.Create(Library, Config)
         end;
 
         local function Refresh()
-            Library:Tween(Back, { BackgroundTransparency = Button.Active and 0.25 or (Button.Hover and 0.5 or 1); });
-            Library:Tween(Glow, { BackgroundTransparency = Button.Active and 0 or 1; });
-            Library:Tween(Underline, { Size = UDim2.fromOffset(Button.Active and 18 or (Button.Hover and 8 or 0), 2); });
+            Library:Tween(Back, {
+                BackgroundColor3 = BackColor();
+                BackgroundTransparency = Button.Active and 0.84 or (Button.Hover and 0.92 or 1);
+            }, ButtonInfo);
+
+            Library:Tween(BackStroke, { Transparency = Button.Active and 0.6 or 1; }, ButtonInfo);
+            Library:Tween(Indicator, { Size = UDim2.fromOffset(Button.Active and 12 or 0, 2); }, ButtonInfo);
+            Library:Tween(Scale, { Scale = Button.Hover and 1.1 or 1; }, ButtonInfo);
 
             for _, Item in next, Button.Parts do
-                Library:Tween(Item[1], { [Item[2]] = StateColor(); });
+                Library:Tween(Item[1], { [Item[2]] = StateColor(); }, ButtonInfo);
             end;
         end;
 
@@ -2147,11 +2520,11 @@ function Module.Create(Library, Config)
 
         Frame.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                Canvas.Position = CanvasRest + UDim2.fromOffset(0, 1);
+                Library:Tween(Scale, { Scale = 0.86; }, PressInfo);
 
-                task.delay(0.08, function()
-                    if Canvas.Parent then
-                        Library:Tween(Canvas, { Position = CanvasRest; });
+                task.delay(0.09, function()
+                    if Scale.Parent then
+                        Library:Tween(Scale, { Scale = Button.Hover and 1.1 or 1; }, ButtonInfo);
                     end;
                 end);
 
@@ -2159,46 +2532,48 @@ function Module.Create(Library, Config)
             end;
         end);
 
+        -- split-button arrow: a second small button beside the icon, its chevron turns over while the list is open
         if Entry.Arrow then
             local ArrowFrame = Library:Create('Frame', {
                 BackgroundTransparency = 1;
                 BorderSizePixel = 0;
-                Position = UDim2.fromOffset(SlotX(Index) + ButtonSize, Pad + 1);
+                Position = UDim2.fromOffset(SlotX(Index) + ButtonSize + ArrowGap, Pad);
                 Size = UDim2.fromOffset(ArrowWidth, ButtonSize);
                 ZIndex = 4;
-                Parent = BarInner;
+                Parent = Bar;
             });
 
+            local function ArrowBackColor()
+                return Button.ArrowOpen and Library.AccentColor or Library.FontColor;
+            end;
+
             local ArrowBack = Library:Create('Frame', {
-                BackgroundColor3 = Library.BackgroundColor;
+                BackgroundColor3 = ArrowBackColor();
                 BackgroundTransparency = 1;
-                BorderColor3 = Library.OutlineColor;
-                BorderMode = Enum.BorderMode.Inset;
+                BorderSizePixel = 0;
                 Size = UDim2.fromScale(1, 1);
                 ZIndex = 4;
                 Parent = ArrowFrame;
             });
 
-            Library:Create('UIGradient', {
-                Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                    ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 170, 170))
-                });
-                Rotation = 90;
+            Library:Create('UICorner', { CornerRadius = UDim.new(0, ButtonRadius - 1); Parent = ArrowBack; });
+
+            local ArrowStroke = Library:Create('UIStroke', {
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+                Color = Library.AccentColor;
+                Thickness = 1;
+                Transparency = 1;
                 Parent = ArrowBack;
             });
 
-            Library:AddToRegistry(ArrowBack, {
-                BackgroundColor3 = 'BackgroundColor';
-                BorderColor3 = 'OutlineColor';
-            });
+            Library:AddToRegistry(ArrowBack, { BackgroundColor3 = ArrowBackColor; });
+            Library:AddToRegistry(ArrowStroke, { Color = 'AccentColor'; });
 
-            -- down-pointing triangle from five 1px rows (9, 7, 5, 3, 1 wide), sharp at any DPI
             local ArrowCanvas = Library:Create('Frame', {
                 AnchorPoint = Vector2.new(0.5, 0.5);
                 BackgroundTransparency = 1;
-                Position = UDim2.new(0.5, 0, 0.5, -1);
-                Size = UDim2.fromOffset(9, 5);
+                Position = UDim2.fromScale(0.5, 0.5);
+                Size = UDim2.fromOffset(10, 7);
                 ZIndex = 6;
                 Parent = ArrowFrame;
             });
@@ -2210,30 +2585,31 @@ function Module.Create(Library, Config)
                     return Library.FontColor;
                 end;
 
-                return Library.FontColor:Lerp(Library.MainColor, 0.4);
+                return Library.FontColor:Lerp(Library.MainColor, 0.35);
             end;
 
             local ArrowParts = {};
 
-            for Row = 0, 4 do
-                local Part = Library:Create('Frame', {
-                    BackgroundColor3 = ArrowColor();
-                    BorderSizePixel = 0;
-                    Position = UDim2.fromOffset(Row, Row);
-                    Size = UDim2.fromOffset(9 - Row * 2, 1);
-                    ZIndex = 7;
-                    Parent = ArrowCanvas;
-                });
-
-                Library:AddToRegistry(Part, { BackgroundColor3 = ArrowColor; });
-                table.insert(ArrowParts, Part);
+            local function AddArrow(Part, Property)
+                table.insert(ArrowParts, { Part, Property });
+                Part[Property] = ArrowColor();
+                Library:AddToRegistry(Part, { [Property] = ArrowColor; });
             end;
 
-            local function ArrowRefresh()
-                Library:Tween(ArrowBack, { BackgroundTransparency = Button.ArrowOpen and 0.25 or (Button.ArrowHover and 0.5 or 1); });
+            IconLine(ArrowCanvas, AddArrow, 1.5, 1.75, 5, 5.25, 1.6);
+            IconLine(ArrowCanvas, AddArrow, 5, 5.25, 8.5, 1.75, 1.6);
 
-                for _, Part in next, ArrowParts do
-                    Library:Tween(Part, { BackgroundColor3 = ArrowColor(); });
+            local function ArrowRefresh()
+                Library:Tween(ArrowBack, {
+                    BackgroundColor3 = ArrowBackColor();
+                    BackgroundTransparency = Button.ArrowOpen and 0.84 or (Button.ArrowHover and 0.92 or 1);
+                }, ButtonInfo);
+
+                Library:Tween(ArrowStroke, { Transparency = Button.ArrowOpen and 0.6 or 1; }, ButtonInfo);
+                Library:Tween(ArrowCanvas, { Rotation = Button.ArrowOpen and 180 or 0; }, ButtonInfo);
+
+                for _, Item in next, ArrowParts do
+                    Library:Tween(Item[1], { [Item[2]] = ArrowColor(); }, ButtonInfo);
                 end;
             end;
 
@@ -2312,7 +2688,7 @@ function Module.Create(Library, Config)
     -- < Watermark dropdown >
     -- Opens from the arrow beside the watermark icon. Each row ticks one element, the text always follows the fixed order.
 
-    local DropdownRowHeight, DropdownWidth = 22, 150;
+    local DropdownRowHeight, DropdownWidth, DropdownHeader = 24, 168, 26;
 
     -- Full-screen click catcher under the dropdown, so a click anywhere else closes it without any mouse-coordinate math.
     local DropdownCatcher = Library:Create('TextButton', {
@@ -2325,44 +2701,45 @@ function Module.Create(Library, Config)
         Parent = TaskbarGui;
     });
 
+    local DropdownRest = UDim2.new(1, 0, 1, 6);
+
     local Dropdown = Library:Create('Frame', {
         Active = true;
         AnchorPoint = Vector2.new(1, 0);
-        BackgroundColor3 = Color3.new(0, 0, 0);
-        BorderColor3 = Color3.new(0, 0, 0);
-        Position = UDim2.new(1, 0, 1, 3);
-        Size = UDim2.fromOffset(DropdownWidth, 6 + #Watermark.Order * DropdownRowHeight);
+        BackgroundColor3 = Library.MainColor;
+        BorderSizePixel = 0;
+        Position = DropdownRest;
+        Size = UDim2.fromOffset(DropdownWidth, DropdownHeader + #Watermark.Order * DropdownRowHeight + 8);
         Visible = false;
         ZIndex = 21;
         Parent = Holder;
     });
 
-    local DropdownInner = Library:Create('Frame', {
-        Active = true;
-        BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.OutlineColor;
-        BorderMode = Enum.BorderMode.Inset;
-        Size = UDim2.new(1, 0, 1, 0);
-        ZIndex = 22;
+    Library:Create('UICorner', { CornerRadius = UDim.new(0, 10); Parent = Dropdown; });
+
+    local DropdownStroke = Library:Create('UIStroke', {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+        Color = Library.OutlineColor;
+        Thickness = 1;
+        Transparency = 0.15;
         Parent = Dropdown;
     });
 
-    Library:AddToRegistry(Dropdown, { BorderColor3 = 'Black'; });
+    Library:AddToRegistry(Dropdown, { BackgroundColor3 = 'MainColor'; });
+    Library:AddToRegistry(DropdownStroke, { Color = 'OutlineColor'; });
 
-    Library:AddToRegistry(DropdownInner, {
-        BackgroundColor3 = 'MainColor';
-        BorderColor3 = 'OutlineColor';
+    Appearance:AttachGlow(Dropdown, { Radius = 10; ZIndex = 1; Boost = 0.9; });
+
+    Library:CreateLabel({
+        Position = UDim2.fromOffset(12, 5);
+        Size = UDim2.new(1, -24, 0, DropdownHeader - 8);
+        Text = 'Watermark elements';
+        TextSize = 12;
+        TextTransparency = 0.35;
+        TextXAlignment = Enum.TextXAlignment.Left;
+        ZIndex = 24;
+        Parent = Dropdown;
     });
-
-    local DropdownLine = Library:Create('Frame', {
-        BackgroundColor3 = Library.AccentColor;
-        BorderSizePixel = 0;
-        Size = UDim2.new(1, 0, 0, 2);
-        ZIndex = 23;
-        Parent = DropdownInner;
-    });
-
-    Library:AddToRegistry(DropdownLine, { BackgroundColor3 = 'AccentColor'; });
 
     local DropdownRows = {};
 
@@ -2370,63 +2747,76 @@ function Module.Create(Library, Config)
         local Row = Library:Create('Frame', {
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
-            Position = UDim2.fromOffset(0, 4 + (Index - 1) * DropdownRowHeight);
-            Size = UDim2.new(1, 0, 0, DropdownRowHeight);
+            Position = UDim2.fromOffset(4, DropdownHeader + (Index - 1) * DropdownRowHeight);
+            Size = UDim2.new(1, -8, 0, DropdownRowHeight - 2);
             ZIndex = 23;
-            Parent = DropdownInner;
+            Parent = Dropdown;
         });
 
-        local CheckOuter = Library:Create('Frame', {
-            BackgroundColor3 = Color3.new(0, 0, 0);
-            BorderColor3 = Color3.new(0, 0, 0);
-            Position = UDim2.new(0, 8, 0.5, -6);
-            Size = UDim2.fromOffset(12, 12);
+        local RowBack = Library:Create('Frame', {
+            BackgroundColor3 = Library.FontColor;
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Size = UDim2.fromScale(1, 1);
+            ZIndex = 23;
+            Parent = Row;
+        });
+
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, 6); Parent = RowBack; });
+
+        local CheckBox = Library:Create('Frame', {
+            BackgroundColor3 = Library.BackgroundColor;
+            BorderSizePixel = 0;
+            Position = UDim2.new(0, 8, 0.5, -7);
+            Size = UDim2.fromOffset(14, 14);
             ZIndex = 24;
             Parent = Row;
         });
 
-        local CheckInner = Library:Create('Frame', {
-            BackgroundColor3 = Library.MainColor;
-            BorderColor3 = Library.OutlineColor;
-            BorderMode = Enum.BorderMode.Inset;
-            Size = UDim2.new(1, 0, 1, 0);
-            ZIndex = 25;
-            Parent = CheckOuter;
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, 4); Parent = CheckBox; });
+
+        local CheckStroke = Library:Create('UIStroke', {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+            Color = Library.OutlineColor;
+            Thickness = 1;
+            Parent = CheckBox;
         });
 
         local CheckFill = Library:Create('Frame', {
+            AnchorPoint = Vector2.new(0.5, 0.5);
             BackgroundColor3 = Library.AccentColor;
             BorderSizePixel = 0;
-            Position = UDim2.fromOffset(2, 2);
-            Size = UDim2.new(1, -4, 1, -4);
-            Visible = false;
-            ZIndex = 26;
-            Parent = CheckInner;
+            Position = UDim2.fromScale(0.5, 0.5);
+            Size = UDim2.fromOffset(0, 0);
+            ZIndex = 25;
+            Parent = CheckBox;
         });
 
-        Library:AddToRegistry(CheckOuter, { BorderColor3 = 'Black'; });
+        Library:Create('UICorner', { CornerRadius = UDim.new(0, 3); Parent = CheckFill; });
 
-        Library:AddToRegistry(CheckInner, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'OutlineColor';
-        });
-
+        Library:AddToRegistry(CheckBox, { BackgroundColor3 = 'BackgroundColor'; });
+        Library:AddToRegistry(CheckStroke, { Color = 'OutlineColor'; });
         Library:AddToRegistry(CheckFill, { BackgroundColor3 = 'AccentColor'; });
 
-        Library:OnHighlight(Row, CheckOuter,
-            { BorderColor3 = 'AccentColor' },
-            { BorderColor3 = 'Black' }
-        );
-
         local Label = Library:CreateLabel({
-            Position = UDim2.fromOffset(28, 0);
-            Size = UDim2.new(1, -34, 1, 0);
+            Position = UDim2.fromOffset(30, 0);
+            Size = UDim2.new(1, -36, 1, 0);
             Text = Watermark.Labels[Key];
             TextSize = 14;
             TextXAlignment = Enum.TextXAlignment.Left;
             ZIndex = 24;
             Parent = Row;
         });
+
+        Row.MouseEnter:Connect(function()
+            Library:Tween(RowBack, { BackgroundTransparency = 0.93; }, ButtonInfo);
+            Library:Tween(CheckStroke, { Color = Library.AccentColor; }, ButtonInfo);
+        end);
+
+        Row.MouseLeave:Connect(function()
+            Library:Tween(RowBack, { BackgroundTransparency = 1; }, ButtonInfo);
+            Library:Tween(CheckStroke, { Color = Library.OutlineColor; }, ButtonInfo);
+        end);
 
         Row.InputBegan:Connect(function(Input)
             if Input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -2439,7 +2829,9 @@ function Module.Create(Library, Config)
 
     local function RefreshDropdown()
         for Key, Row in next, DropdownRows do
-            Row.Fill.Visible = Watermark.Ticked[Key] == true;
+            Library:Tween(Row.Fill, {
+                Size = Watermark.Ticked[Key] and UDim2.fromOffset(8, 8) or UDim2.fromOffset(0, 0);
+            }, ButtonInfo);
 
             if Key == 'Build' and Watermark.Text.Build == '' then
                 Row.Label.Text = 'Build (not set)';
@@ -2451,6 +2843,11 @@ function Module.Create(Library, Config)
 
     function Watermark:SetDropdownOpen(State)
         State = (not not State);
+
+        if State and not Watermark.DropdownOpen then
+            Dropdown.Position = UDim2.new(1, 0, 1, 0);
+            Library:Tween(Dropdown, { Position = DropdownRest; }, ButtonInfo);
+        end;
 
         Watermark.DropdownOpen = State;
         Dropdown.Visible = State;
@@ -2475,6 +2872,7 @@ function Module.Create(Library, Config)
     RefreshDropdown();
 
     Shell.Watermark = Watermark;
+    Shell.Appearance = Appearance;
 
     if Watermark.Available then
         Watermark:Apply();
@@ -2484,8 +2882,8 @@ function Module.Create(Library, Config)
 
     -- < Showing and hiding the whole shell >
 
-    local TaskbarInfoIn = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
-    local TaskbarInfoOut = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In);
+    local TaskbarInfoIn = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
+    local TaskbarInfoOut = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In);
     local TaskbarToken = 0;
 
     local function SetTaskbar(Show, Instant)
@@ -2497,29 +2895,42 @@ function Module.Create(Library, Config)
             Watermark:SetDropdownOpen(false);
         end;
 
+        local Position = Show and ShownPosition or HiddenPosition;
+        local BarFade = Show and 0 or 1;
+        local StrokeFade = Show and OutlineTransparency or 1;
+
         if Show then
             TaskbarGui.Enabled = true;
+        end;
 
-            if Instant then
-                Holder.Position = ShownPosition;
-                Bar.GroupTransparency = 0;
-                Shadow.BackgroundTransparency = ShadowTransparency;
-            else
-                Library:Tween(Holder, { Position = ShownPosition; }, TaskbarInfoIn);
-                Library:Tween(Bar, { GroupTransparency = 0; }, TaskbarInfoIn);
-                Library:Tween(Shadow, { BackgroundTransparency = ShadowTransparency; }, TaskbarInfoIn);
+        if Instant then
+            Holder.Position = Position;
+            Bar.GroupTransparency = BarFade;
+            OutlineStroke.Transparency = StrokeFade;
+
+            if TaskbarGlow then
+                TaskbarGlow:SetShown(Show);
             end;
-        elseif Instant then
-            Holder.Position = HiddenPosition;
-            Bar.GroupTransparency = 1;
-            Shadow.BackgroundTransparency = 1;
-            TaskbarGui.Enabled = false;
-        else
-            Library:Tween(Holder, { Position = HiddenPosition; }, TaskbarInfoOut);
-            Library:Tween(Bar, { GroupTransparency = 1; }, TaskbarInfoOut);
-            Library:Tween(Shadow, { BackgroundTransparency = 1; }, TaskbarInfoOut);
 
-            task.delay(0.16, function()
+            if not Show then
+                TaskbarGui.Enabled = false;
+            end;
+
+            return;
+        end;
+
+        local Info = Show and TaskbarInfoIn or TaskbarInfoOut;
+
+        Library:Tween(Holder, { Position = Position; }, Info);
+        Library:Tween(Bar, { GroupTransparency = BarFade; }, Info);
+        Library:Tween(OutlineStroke, { Transparency = StrokeFade; }, Info);
+
+        if TaskbarGlow then
+            TaskbarGlow:SetShown(Show, Info);
+        end;
+
+        if not Show then
+            task.delay(Info.Time, function()
                 if Token == TaskbarToken and not Shell.Destroyed then
                     TaskbarGui.Enabled = false;
                 end;
@@ -2595,6 +3006,110 @@ function Module.Create(Library, Config)
                 end;
             end;
         end));
+    end;
+
+    -- < Appearance settings, glow on the windows >
+
+    local function BuildAppearanceSettings()
+        local Group, Where;
+
+        local Ok, Err = pcall(function()
+            if Config.SettingsGroupbox then
+                Group, Where = Config.SettingsGroupbox, 'SettingsGroupbox';
+            elseif Config.SettingsTab and Config.SettingsTab.AddLeftGroupbox then
+                Group, Where = Config.SettingsTab:AddLeftGroupbox('Appearance'), 'SettingsTab';
+            elseif Shell.Windows.Config then
+                Group, Where = Shell.Windows.Config:AddGroupbox('Appearance'), 'Config window';
+            end;
+        end);
+
+        if not Ok or not Group then
+            Console:Log('Appearance controls not built: ' .. tostring(Err or 'no groupbox to put them in'), 'error');
+            return;
+        end;
+
+        if Where == 'Config window' then
+            Console:Log('Appearance controls are in the Config window. Pass SettingsTab or SettingsGroupbox to Shell.Create to put them in UI Settings.', 'warn');
+        end;
+
+        local Glow, Dim, Blur = Appearance.Glow, Appearance.Dim, Appearance.Blur;
+
+        local function Read()
+            Appearance:ReadSettings();
+        end;
+
+        local function Try(Name, Build)
+            local BuildOk, BuildErr = pcall(Build);
+
+            if not BuildOk then
+                Console:Log('Appearance controls (' .. Name .. '): ' .. tostring(BuildErr), 'error');
+            end;
+        end;
+
+        Try('glow', function()
+            Group:AddToggle('ShellGlow', { Text = 'Glow'; Default = Glow.Enabled; Tooltip = 'Soft glow around the windows, taskbar and watermark'; Callback = Read; });
+            Group:AddToggle('ShellGlowAccent', { Text = 'Glow follows accent color'; Default = Glow.UseAccent; Callback = Read; });
+            Group:AddLabel('Glow color'):AddColorPicker('ShellGlowColor', { Default = Glow.Color; Title = 'Glow color'; Callback = Read; });
+            Group:AddSlider('ShellGlowStrength', { Text = 'Glow strength'; Default = math.floor(Glow.Strength * 100 + 0.5); Min = 0; Max = 100; Rounding = 0; Suffix = '%'; Callback = Read; });
+            Group:AddSlider('ShellGlowSize', { Text = 'Glow size'; Default = Glow.Size; Min = 2; Max = 24; Rounding = 0; Suffix = ' px'; Callback = Read; });
+        end);
+
+        Try('dim', function()
+            Group:AddToggle('ShellDim', { Text = 'Dim background'; Default = Dim.Enabled; Tooltip = 'Darkens the screen behind the menu while it is open'; Callback = Read; });
+            Group:AddSlider('ShellDimAmount', { Text = 'Dim amount'; Default = math.floor(Dim.Amount * 100 + 0.5); Min = 0; Max = 90; Rounding = 0; Suffix = '%'; Callback = Read; });
+        end);
+
+        Try('blur', function()
+            Group:AddToggle('ShellBlur', { Text = 'Blur background'; Default = Blur.Enabled; Tooltip = 'Blurs the game behind the menu while it is open'; Callback = Read; });
+            Group:AddSlider('ShellBlurSize', { Text = 'Blur amount'; Default = Blur.Size; Min = 0; Max = 40; Rounding = 0; Callback = Read; });
+        end);
+
+        Appearance:ReadSettings();
+    end;
+
+    BuildAppearanceSettings();
+
+    -- the root of a floating window is the ancestor of its body that sits directly under the window's ScreenGui
+    local function WindowRoot(Window)
+        local Gui, Node = Window.Gui, Window.Body;
+
+        if typeof(Gui) ~= 'Instance' or typeof(Node) ~= 'Instance' then
+            return nil;
+        end;
+
+        for _ = 1, 16 do
+            local Parent = Node.Parent;
+
+            if Parent == nil then
+                return nil;
+            elseif Parent == Gui then
+                return Node;
+            end;
+
+            Node = Parent;
+        end;
+
+        return nil;
+    end;
+
+    for Name, Window in next, Shell.Windows do
+        local Root = WindowRoot(Window);
+
+        if not (Root and Appearance:AttachGlow(Root, { Radius = 0; })) then
+            Console:Log('Glow: no usable root frame found for the ' .. Name .. ' window.', 'warn');
+        end;
+    end;
+
+    if typeof(Library.Watermark) == 'Instance' then
+        Appearance:AttachGlow(Library.Watermark, { Radius = 0; Boost = 0.8; });
+    end;
+
+    if type(Config.GlowTargets) == 'table' then
+        for _, Target in next, Config.GlowTargets do
+            if not Appearance:AttachGlow(Target, { Radius = 0; }) then
+                Console:Log('Glow: GlowTargets entry skipped (not a GuiObject, or it has a layout).', 'warn');
+            end;
+        end;
     end;
 
     Shell.Taskbar = TaskbarGui;
