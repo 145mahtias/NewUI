@@ -2344,6 +2344,14 @@ function Module.Create(Library, Config)
             IconPill(Canvas, Add, 5, 9, 6, 1.4);
             IconPill(Canvas, Add, 12, 9, 3, 1.4, 0.45);
         end;
+
+        -- terminal / console
+        Console = function(Canvas, Add)
+            IconRing(Canvas, Add, 1, 2, 18, 16, 3, 1.4);
+            IconPill(Canvas, Add, 4, 7, 5, 1.4);
+            IconPill(Canvas, Add, 4, 10.5, 8, 1.4);
+            IconPill(Canvas, Add, 4, 14, 3, 1.4, 0.5);
+        end;
     };
 
     local function MakeTaskbarButton(Index, Entry, Callback)
@@ -2438,7 +2446,10 @@ function Module.Create(Library, Config)
                 Parent = Canvas;
             }), 'ImageColor3');
         else
-            IconBuilders[Entry.Name](Canvas, Add);
+            local Builder = IconBuilders[Entry.Name];
+            if Builder then
+                Builder(Canvas, Add);
+            end;
         end;
 
         local function Refresh()
