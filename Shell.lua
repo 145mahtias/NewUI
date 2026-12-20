@@ -726,12 +726,15 @@ function Module.Create(Library, Config)
         };
 
         local DropClasses = {
-            'BaseScript', 'Tool', 'Sound', 'BillboardGui', 'SurfaceGui', 'ForceField', 'Highlight',
+            'BaseScript', 'Sound', 'BillboardGui', 'SurfaceGui', 'ForceField', 'Highlight',
             'ParticleEmitter', 'Trail', 'Beam', 'Fire', 'Smoke', 'Sparkles', 'Light',
         };
 
         local Avatar = nil;
         local AvatarHeight, AvatarCenterY = 0, 0;
+        local PoseEntries = {};              -- { clone part, real part } pairs copied every frame
+        local RealRoot, RealHumanoid = nil, nil;
+        local LastLoad = 0;
         local SkeletonPairs = {};
         local Originals = {};
         local ChamsKey = nil;
@@ -816,11 +819,56 @@ function Module.Create(Library, Config)
             table.clear(Originals);
             ChamsKey = nil;
             SkeletonPairs = {};
+            PoseEntries = {};
+            RealRoot, RealHumanoid = nil, nil;
 
             if Avatar then
                 Avatar:Destroy();
                 Avatar = nil;
             end;
+        end;
+
+        -- Names every BasePart under Root by its path (name plus index among same-named siblings), so a part of the
+        -- clone can be matched with the part of the real character it was copied from.
+        local function IndexParts(Root, Out)
+            local function Walk(Node, Key)
+                local Seen = {};
+
+                for _, Child in next, Node:GetChildren() do
+                    local Count = (Seen[Child.Name] or 0) + 1;
+                    Seen[Child.Name] = Count;
+
+                    local ChildKey = Key .. '/' .. Child.Name .. '#' .. Count;
+
+                    if Child:IsA('BasePart') then
+                        Out[ChildKey] = Child;
+                    end;
+
+                    Walk(Child, ChildKey);
+                end;
+            end;
+
+            Walk(Root, '');
+        end;
+
+        -- Copies the real character's pose onto the clone: every part keeps its CFrame relative to the real root,
+        -- then the whole figure is turned by Spin. Returns false when there is no live character to follow.
+        local function PoseAvatar(Spin)
+            if not (RealRoot and RealRoot.Parent and #PoseEntries > 0) then
+                return false;
+            end;
+
+            local Inverse = RealRoot.CFrame:Inverse();
+
+            for _, Entry in next, PoseEntries do
+                local CloneInst, RealInst = Entry[1], Entry[2];
+
+                if CloneInst.Parent and RealInst.Parent then
+                    CloneInst.CFrame = Spin * (Inverse * RealInst.CFrame);
+                end;
+            end;
+
+            return true;
         end;
 
         -- Returns true when an avatar is on stage. On failure StatusText says why.
@@ -858,6 +906,35 @@ function Module.Create(Library, Config)
             if not Model then
                 StatusText = 'Avatar unavailable: no character to clone and CreateHumanoidModelFromUserId failed.';
                 return false;
+            end;
+
+            -- pair every clone part with its real counterpart before anything is removed from the clone
+            local Entries, Live = {}, false;
+
+            if Source == 'character clone' then
+                local RealParts, CloneParts = {}, {};
+
+                IndexParts(Character, RealParts);
+                IndexParts(Model, CloneParts);
+
+                for Key, CloneInst in next, CloneParts do
+                    local RealInst = RealParts[Key];
+
+                    if RealInst then
+                        table.insert(Entries, { CloneInst, RealInst });
+                    end;
+                end;
+
+                -- the pose is copied part by part, so the clone's own joints must not move parts around
+                if #Entries > 0 then
+                    for _, Inst in next, Model:GetDescendants() do
+                        if Inst:IsA('JointInstance') or Inst:IsA('WeldConstraint') then
+                            Inst:Destroy();
+                        end;
+                    end;
+
+                    Live = true;
+                end;
             end;
 
             for _, Inst in next, Model:GetDescendants() do
@@ -915,6 +992,13 @@ function Module.Create(Library, Config)
 
             Avatar = Model;
             StatusText = '';
+            LastLoad = os.clock();
+
+            if Live then
+                PoseEntries = Entries;
+                RealRoot = Character:FindFirstChild('HumanoidRootPart');
+                RealHumanoid = Character:FindFirstChildOfClass('Humanoid');
+            end;
 
             if Console then
                 Console:Log('ESP preview avatar loaded (' .. Source .. ', ' .. #SkeletonPairs .. ' skeleton segments).', 'success');
@@ -953,10 +1037,51 @@ function Module.Create(Library, Config)
             Angle = Angle + Dx * DragSensitivity;
         end));
 
-        Track(LocalPlayer.CharacterAdded:Connect(function()
+        -- The avatar is rebuilt (at most every 1.5 s) when the real character gains or loses parts, accessories, tools
+        -- or clothing, so equipping something shows up in the preview.
+        local RelevantClasses = { 'BasePart', 'Accessory', 'Tool', 'Clothing', 'ShirtGraphic', 'CharacterMesh', 'BodyColors' };
+        local CharacterConnections = {};
+
+        local function WatchCharacter(Character)
+            for _, Connection in next, CharacterConnections do
+                Connection:Disconnect();
+            end;
+
+            table.clear(CharacterConnections);
+
+            if not Character then
+                return;
+            end;
+
+            local function Changed(Inst)
+                for _, ClassName in next, RelevantClasses do
+                    if Inst:IsA(ClassName) then
+                        NeedsReload = true;
+                        NextTry = math.max(os.clock() + 0.4, LastLoad + 1.5);
+                        return;
+                    end;
+                end;
+            end;
+
+            table.insert(CharacterConnections, Character.DescendantAdded:Connect(Changed));
+            table.insert(CharacterConnections, Character.DescendantRemoving:Connect(Changed));
+        end;
+
+        Track(LocalPlayer.CharacterAdded:Connect(function(Character)
             NeedsReload = true;
             NextTry = os.clock() + 2;
+            WatchCharacter(Character);
         end));
+
+        WatchCharacter(LocalPlayer.Character);
+
+        table.insert(Shell.Cleanups, function()
+            for _, Connection in next, CharacterConnections do
+                Connection:Disconnect();
+            end;
+
+            table.clear(CharacterConnections);
+        end);
 
         table.insert(Shell.Cleanups, function()
             ClearAvatar();
@@ -1184,7 +1309,24 @@ function Module.Create(Library, Config)
                 end;
 
                 Angle = Angle % (math.pi * 2);
-                Avatar:PivotTo(CFrame.Angles(0, Angle, 0));
+
+                local Spin = CFrame.Angles(0, Angle, 0);
+
+                -- follows the real character's animation; without one the figure just turns on the spot
+                if not PoseAvatar(Spin) then
+                    Avatar:PivotTo(Spin);
+                end;
+
+                if RealHumanoid and RealHumanoid.Parent and RealHumanoid.MaxHealth > 0 then
+                    local Target = math.clamp(RealHumanoid.Health / RealHumanoid.MaxHealth, 0, 1);
+                    SampleHealth = SampleHealth + (Target - SampleHealth) * math.min(1, Delta * 12);
+                end;
+            end;
+
+            local ShownName = (LocalPlayer.DisplayName ~= '') and LocalPlayer.DisplayName or LocalPlayer.Name;
+
+            if NameLabel.Text ~= ShownName then
+                NameLabel.Text = ShownName;
             end;
 
             local Ok, Err = pcall(Preview.Refresh, Preview);
@@ -2126,7 +2268,7 @@ function Module.Create(Library, Config)
     end;
 
     local function NewWave(Source)
-        local Wave = { Source = Source; Letters = {}; Active = false; Busy = false; Text = nil; };
+        local Wave = { Source = Source; Letters = {}; Container = nil; Active = false; Busy = false; Text = nil; };
 
         function Wave:Clear()
             for _, Letter in next, Wave.Letters do
@@ -2136,7 +2278,19 @@ function Module.Create(Library, Config)
             Wave.Letters = {};
         end;
 
-        -- builds or updates the letters in place; the first call for a new character may yield while it is measured
+        function Wave:Destroy()
+            Wave:Clear();
+
+            if Wave.Container then
+                Wave.Container:Destroy();
+                Wave.Container = nil;
+            end;
+
+            Source.Visible = true;
+        end;
+
+        -- builds or updates the letters in place; the first call for a new character may yield while it is measured.
+        -- Letters live in a container sized to the text, placed where the source label draws it (left or centered).
         function Wave:Sync(Text)
             local Host = Source.Parent;
 
@@ -2150,16 +2304,44 @@ function Module.Create(Library, Config)
                 table.insert(Characters, Char);
             end;
 
+            -- glyph widths are measured at Library.FontSize; scale them to the size this label really draws at
+            local Scale = Source.TextSize / (Library.FontSize or 14);
             local Offsets, Run = {}, 0;
 
             for Index, Char in next, Characters do
                 Offsets[Index] = Run;
-                Run = Run + GlyphWidth(Char);
+                Run = Run + GlyphWidth(Char) * Scale;
             end;
 
             if not Wave.Active or Source.Parent == nil then
                 return;
             end;
+
+            local Container = Wave.Container;
+
+            if not Container or not Container.Parent then
+                Container = Library:Create('Frame', {
+                    BackgroundTransparency = 1;
+                    BorderSizePixel = 0;
+                    ZIndex = Source.ZIndex;
+                    Parent = Host;
+                });
+
+                Wave.Container = Container;
+            end;
+
+            if Source.TextXAlignment == Enum.TextXAlignment.Center then
+                Container.AnchorPoint = Vector2.new(0.5, 0);
+                Container.Position = UDim2.new(
+                    Source.Position.X.Scale + Source.Size.X.Scale / 2, Source.Position.X.Offset + Source.Size.X.Offset / 2,
+                    Source.Position.Y.Scale, Source.Position.Y.Offset
+                );
+            else
+                Container.AnchorPoint = Vector2.new(0, 0);
+                Container.Position = Source.Position;
+            end;
+
+            Container.Size = UDim2.new(0, Run, Source.Size.Y.Scale, Source.Size.Y.Offset);
 
             for Index, Char in next, Characters do
                 local Letter = Wave.Letters[Index];
@@ -2174,11 +2356,11 @@ function Module.Create(Library, Config)
                         Letter = {
                             Index = Index;
                             Label = Library:CreateLabel({
-                                Size = UDim2.new(0, 24, Source.Size.Y.Scale, Source.Size.Y.Offset);
+                                Size = UDim2.new(0, 24, 1, 0);
                                 TextSize = Source.TextSize;
                                 TextXAlignment = Enum.TextXAlignment.Left;
                                 ZIndex = Source.ZIndex;
-                                Parent = Host;
+                                Parent = Container;
                             });
                         };
 
@@ -2186,8 +2368,8 @@ function Module.Create(Library, Config)
                     end;
 
                     Letter.Label.Text = Char;
-                    Letter.X = Source.Position.X.Offset + Offsets[Index];
-                    Letter.Y = Source.Position.Y.Offset;
+                    Letter.X = Offsets[Index];
+                    Letter.Y = 0;
                     Letter.Label.Position = UDim2.fromOffset(Letter.X, Letter.Y);
                 end;
             end;
@@ -2216,8 +2398,7 @@ function Module.Create(Library, Config)
                 Waves[Wave] = true;
             else
                 Waves[Wave] = nil;
-                Wave:Clear();
-                Source.Visible = true;
+                Wave:Destroy();
             end;
         end;
 
@@ -2302,14 +2483,12 @@ function Module.Create(Library, Config)
 
         if WatermarkWave then
             WatermarkWave.Active = false;
-            WatermarkWave:Clear();
-            Library.WatermarkText.Visible = true;
+            WatermarkWave:Destroy();
         end;
 
         if TitleWave then
             TitleWave.Active = false;
-            TitleWave:Clear();
-            TitleWave.Source.Visible = true;
+            TitleWave:Destroy();
         end;
     end);
 
