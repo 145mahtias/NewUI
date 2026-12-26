@@ -1817,16 +1817,15 @@ function Module.Create(Library, Config)
                 Parent = Target;
             });
 
-            local Corner = Library:Create('UICorner', { Parent = Frame; });
 
             local Stroke = Library:Create('UIStroke', {
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-                LineJoinMode = Enum.LineJoinMode.Round;
+                LineJoinMode = Enum.LineJoinMode.Miter;
                 Transparency = 1;
                 Parent = Frame;
             });
 
-            Handle.Rings[Idx] = { Frame = Frame; Corner = Corner; Stroke = Stroke; };
+            Handle.Rings[Idx] = { Frame = Frame; Stroke = Stroke; };
         end;
 
         function Handle:Apply(Info)
@@ -1847,7 +1846,6 @@ function Module.Create(Library, Config)
 
                 Ring.Frame.Position = UDim2.fromOffset(-Offset, -Offset);
                 Ring.Frame.Size = UDim2.new(1, Offset * 2, 1, Offset * 2);
-                Ring.Corner.CornerRadius = UDim.new(0, Handle.Radius + Offset);
                 Ring.Stroke.Thickness = Thickness;
                 Ring.Stroke.Color = Color;
 
@@ -2080,7 +2078,7 @@ function Module.Create(Library, Config)
     TaskbarGui.Parent = CoreGui;
 
     local ButtonSize, Gap, Pad, DividerGap, ArrowWidth, ArrowGap = 34, 3, 6, 12, 16, 2;
-    local BarRadius, ButtonRadius = 12, 9;
+    local BarRadius, ButtonRadius = 0, 0;
     local TopOffset = tonumber(Config.TaskbarOffset) or 10; -- pixels between the top screen edge and the taskbar
     local OutlineTransparency = 0.55;
     local ButtonInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out);
@@ -2627,7 +2625,6 @@ function Module.Create(Library, Config)
         Parent = Holder;
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, BarRadius); Parent = Bar; });
 
     local BarBack = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -2659,7 +2656,6 @@ function Module.Create(Library, Config)
         Parent = Holder;
     });
 
-    Library:Create('UICorner', { CornerRadius = UDim.new(0, BarRadius); Parent = Outline; });
 
     local OutlineStroke = Library:Create('UIStroke', {
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
@@ -2727,7 +2723,6 @@ function Module.Create(Library, Config)
             Parent = Canvas;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius or 0); Parent = Frame; });
         Add(Frame, 'BackgroundColor3');
 
         return Frame;
@@ -2748,7 +2743,6 @@ function Module.Create(Library, Config)
             Parent = Canvas;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, math.max(Radius - Thickness, 0)); Parent = Frame; });
 
         local Stroke = Library:Create('UIStroke', {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
@@ -2779,7 +2773,6 @@ function Module.Create(Library, Config)
             Parent = Canvas;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0.5, 0); Parent = Frame; });
         Add(Frame, 'BackgroundColor3');
 
         return Frame;
@@ -2838,4 +2831,20 @@ function Module.Create(Library, Config)
         end;
 
         Console = function(Canvas, Add)
-          
+            IconRing(Canvas, Add, 1, 2, 18, 16, 3, 1.4);
+            IconPill(Canvas, Add, 4, 7, 5, 1.4);
+            IconPill(Canvas, Add, 4, 10.5, 8, 1.4);
+            IconPill(Canvas, Add, 4, 14, 3, 1.4, 0.5);
+        end;
+    };
+
+    local function MakeTaskbarButton(Index, Entry, Callback)
+        local Button = { Name = Entry.Name; Active = false; Hover = false; Parts = {}; };
+
+        local Frame = Library:Create('Frame', {
+            BackgroundTransparency = 1;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(SlotX(Index), Pad);
+            Size = UDim2.fromOffset(ButtonSize, ButtonSize);
+            ZIndex = 4;
+            Parent = B
