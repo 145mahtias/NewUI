@@ -229,7 +229,6 @@ function Library:CreateGlow(Target, Settings)
             Parent = Target;
         });
 
-        Library:Create('UICorner', { CornerRadius = UDim.new(0, Radius + Offset); Parent = Ring; });
 
         local Stroke = Library:Create('UIStroke', {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
@@ -560,6 +559,45 @@ function Library:MakeDraggable(Instance, Cutoff)
 
         Library.Dragging = nil;
     end)
+end;
+
+-- Vertical shading for accent fills; UIGradient multiplies, so it follows the theme colour.
+function Library:Shade(Frame)
+    Library:Create('UIGradient', {
+        Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(180, 180, 180));
+        Rotation = 90;
+        Parent = Frame;
+    });
+end;
+
+-- Groupbox title strip: shaded band, accent title, hairline under it. Sharp edges only.
+function Library:StyleHeader(BoxInner, Label)
+    local Band = Library:Create('Frame', {
+        BackgroundColor3 = Library.MainColor;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(0, 2);
+        Size = UDim2.new(1, 0, 0, 17);
+        ZIndex = 4;
+        Parent = BoxInner;
+    });
+
+    Library:Shade(Band);
+    Library:AddToRegistry(Band, { BackgroundColor3 = 'MainColor'; });
+
+    local Line = Library:Create('Frame', {
+        BackgroundColor3 = Library.OutlineColor;
+        BorderSizePixel = 0;
+        Position = UDim2.fromOffset(0, 19);
+        Size = UDim2.new(1, 0, 0, 1);
+        ZIndex = 4;
+        Parent = BoxInner;
+    });
+
+    Library:AddToRegistry(Line, { BackgroundColor3 = 'OutlineColor'; });
+
+    Label.Position = UDim2.fromOffset(5, 1);
+    Label.TextColor3 = Library.AccentColor;
+    Library.RegistryMap[Label].Properties.TextColor3 = 'AccentColor';
 end;
 
 function Library:AddToolTip(InfoStr, HoverInstance)
@@ -2400,6 +2438,8 @@ do
             Parent = ToggleOuter;
         });
 
+        Library:Shade(ToggleInner);
+
         Library:AddToRegistry(ToggleInner, {
             BackgroundColor3 = 'MainColor';
             BorderColor3 = 'OutlineColor';
@@ -2434,6 +2474,16 @@ do
             { BorderColor3 = 'AccentColor' },
             { BorderColor3 = 'Black' }
         );
+
+        -- the label spans the real box width, so colour and key pickers sit on the right edge in any column
+        local function FitLabel()
+            if Container.AbsoluteSize.X > 40 then
+                ToggleLabel.Size = UDim2.new(0, Container.AbsoluteSize.X - 26, 1, 0);
+            end;
+        end;
+
+        Library:GiveSignal(Container:GetPropertyChangedSignal('AbsoluteSize'):Connect(FitLabel));
+        FitLabel();
 
         function Toggle:UpdateColors()
             Toggle:Display();
@@ -2589,6 +2639,9 @@ do
             ZIndex = 7;
             Parent = SliderInner;
         });
+
+        Library:Shade(Fill);
+        Library:Shade(HideBorderRight);
 
         Library:AddToRegistry(Fill, {
             BackgroundColor3 = 'AccentColor';
@@ -2939,56 +2992,4 @@ do
 
             for _, Element in next, Scrolling:GetChildren() do
                 if not Element:IsA('UIListLayout') then
-                    Element:Destroy();
-                end;
-            end;
-
-            local Count = 0;
-
-            for Idx, Value in next, Values do
-                local Table = {};
-
-                Count = Count + 1;
-
-                local Button = Library:Create('Frame', {
-                    BackgroundColor3 = Library.MainColor;
-                    BorderColor3 = Library.OutlineColor;
-                    BorderMode = Enum.BorderMode.Middle;
-                    Size = UDim2.new(1, -1, 0, 20);
-                    ZIndex = 23;
-                    Active = true,
-                    Parent = Scrolling;
-                });
-
-                Library:AddToRegistry(Button, {
-                    BackgroundColor3 = 'MainColor';
-                    BorderColor3 = 'OutlineColor';
-                });
-
-                local ButtonLabel = Library:CreateLabel({
-                    Active = false;
-                    Size = UDim2.new(1, -6, 1, 0);
-                    Position = UDim2.new(0, 6, 0, 0);
-                    TextSize = 14;
-                    Text = Value;
-                    TextXAlignment = Enum.TextXAlignment.Left;
-                    ZIndex = 25;
-                    Parent = Button;
-                });
-
-                Library:OnHighlight(Button, Button,
-                    { BorderColor3 = 'AccentColor', ZIndex = 24 },
-                    { BorderColor3 = 'OutlineColor', ZIndex = 23 }
-                );
-
-                local Selected;
-
-                if Info.Multi then
-                    Selected = Dropdown.Value[Value];
-                else
-                    Selected = Dropdown.Value == Value;
-                end;
-
-                function Table:UpdateButton()
-                    if Info.Multi then
-    
+                  
